@@ -1,6 +1,6 @@
 # Arkane Runner
 
-Arkane Runner is a PySide6 desktop MVP for turning Gaussian output files into an Arkane reaction project and running Arkane 4.0.0 in Docker. It scans or accepts dropped `.log`/`.LOG` files, detects `Reag*`, `Prod*`, and `TS*` names, and permits manual role and label changes.
+Arkane Runner is a PySide6 desktop MVP for turning Gaussian output files into an Arkane reaction project and running Arkane 4.0.0 in Docker. It scans or accepts dropped `.log`/`.LOG` files, detects `Reag*`, `Prod*`, and `TS*` names, and permits manual role changes. Arkane species labels are derived automatically from filenames.
 
 The desktop interface uses a high-contrast dark theme designed for long-running scientific workflows.
 
