@@ -1,0 +1,161 @@
+"""PySide6 desktop UI for Arkane Runner."""
+from __future__ import annotations
+import json, platform, shutil, subprocess, sys, time
+from pathlib import Path
+from PySide6.QtCore import QProcess, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QPixmap, QTextCursor
+from PySide6.QtWidgets import (QApplication,QCheckBox,QComboBox,QDoubleSpinBox,QFileDialog,QFormLayout,QFrame,QGroupBox,QHBoxLayout,QHeaderView,QInputDialog,QLabel,QLineEdit,QMainWindow,QMessageBox,QProgressBar,QPushButton,QSpinBox,QSplitter,QTableWidget,QTableWidgetItem,QTextEdit,QVBoxLayout,QWidget)
+from .gaussian import GaussianParseError, detect_role, parse_gaussian
+from .project import Entry, Settings, docker_command, generate_project, validate
+
+DARK_THEME="""
+QWidget{background:#0b1220;color:#e5e7eb;font-size:13px} QMainWindow{background:#080e19} QLabel{background:transparent;color:#dbe4f0}
+QLabel#title{font-size:24px;font-weight:700;color:#f8fafc} QLabel#subtitle{color:#94a3b8} QLabel#step{color:#7dd3fc;font-size:12px;font-weight:700} QLabel#success{color:#86efac;font-weight:600} QLabel#error{color:#fca5a5;font-weight:600}
+QFrame#card{background:#111a2b;border:1px solid #293750;border-radius:10px} QGroupBox{border:1px solid #334155;border-radius:7px;margin-top:12px;padding-top:9px;color:#aebed2} QGroupBox::title{subcontrol-origin:margin;left:10px;padding:0 5px}
+QPushButton{background:#24324a;border:1px solid #405274;border-radius:7px;padding:8px 13px;color:#f3f7ff} QPushButton:hover{background:#304361;border-color:#6ea8fe} QPushButton:disabled{background:#172033;color:#64748b;border-color:#293548} QPushButton#primary{background:#2563eb;border-color:#60a5fa;font-size:15px;font-weight:700;padding:11px 24px} QPushButton#danger{background:#7f1d1d;border-color:#dc2626}
+QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:#182235;color:#f1f5f9;border:1px solid #3a4a63;border-radius:6px;padding:6px 8px;selection-background-color:#2563eb} QLineEdit:focus,QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus,QTextEdit:focus{border-color:#60a5fa} QComboBox QAbstractItemView{background:#182235;color:#f1f5f9;selection-background-color:#2563eb}
+QTableWidget{background:#0e1726;alternate-background-color:#131e30;gridline-color:#26354b;border:1px solid #34425a;border-radius:7px;selection-background-color:#1d4ed8} QHeaderView::section{background:#202d43;color:#e8eef8;border:none;border-right:1px solid #394963;border-bottom:1px solid #445572;padding:7px;font-weight:600}
+QProgressBar{background:#182235;border:1px solid #34445d;border-radius:6px;text-align:center;height:18px} QProgressBar::chunk{background:#2563eb;border-radius:5px} QCheckBox{background:transparent;spacing:7px} QToolTip{background:#26344b;color:#f8fafc;border:1px solid #64748b;padding:4px} QScrollBar:vertical,QScrollBar:horizontal{background:#111827;border:none} QScrollBar::handle:vertical,QScrollBar::handle:horizontal{background:#465873;border-radius:5px;min-height:24px;min-width:24px} QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0} QSplitter::handle{background:#2b3a51}
+"""
+
+def card():
+    f=QFrame(); f.setObjectName("card"); l=QVBoxLayout(f); l.setContentsMargins(16,14,16,14); l.setSpacing(10); return f,l
+
+class DropTable(QTableWidget):
+    def __init__(self,owner):
+        super().__init__(0,8); self.owner=owner; self.setAcceptDrops(True); self.setAlternatingRowColors(True); self.setSelectionBehavior(QTableWidget.SelectRows)
+        self.setHorizontalHeaderLabels(["Use","File","Role","Label","Charge / Mult","Frequencies","Model","Bonds"]); self.horizontalHeader().setSectionResizeMode(1,QHeaderView.Stretch); self.horizontalHeader().setSectionResizeMode(3,QHeaderView.Stretch); self.setColumnWidth(6,150); self.setColumnWidth(7,100)
+    def dragEnterEvent(self,e):
+        if e.mimeData().hasUrls(): e.acceptProposedAction()
+    def dropEvent(self,e): self.owner.add_paths([Path(u.toLocalFile()) for u in e.mimeData().urls()]); e.acceptProposedAction()
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__(); self.setWindowTitle("Arkane Runner"); self.resize(1180,820); self.project=None; self.entries=[]; self.run_started=0.; self.process_output=""
+        self.process=QProcess(self); self.process.setProcessChannelMode(QProcess.MergedChannels); self.process.readyReadStandardOutput.connect(self._read_process); self.process.finished.connect(self._process_finished); self._build_ui(); self._update_results()
+    def _build_ui(self):
+        c=QWidget(); self.setCentralWidget(c); page=QVBoxLayout(c); page.setContentsMargins(18,16,18,16); page.setSpacing(12)
+        head=QHBoxLayout(); icon=QLabel(); ip=Path(__file__).resolve().parent.parent/"assets"/"arkane-runner-icon.png"
+        if ip.exists(): icon.setPixmap(QPixmap(str(ip)).scaled(54,54,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        titles=QVBoxLayout(); title=QLabel("Arkane Runner"); title.setObjectName("title"); sub=QLabel("Gaussian → Arkane 4.0 kinetics workspace"); sub.setObjectName("subtitle"); titles.addWidget(title); titles.addWidget(sub); head.addWidget(icon); head.addLayout(titles); head.addStretch(); page.addLayout(head)
+        pc,p=card(); st=QLabel("STEP 1  ·  PROJECT & GAUSSIAN FILES"); st.setObjectName("step"); p.addWidget(st); row=QHBoxLayout()
+        choose=QPushButton("Choose project…"); choose.clicked.connect(self.choose_project); scan=QPushButton("Scan folder"); scan.clicked.connect(self.scan_project); add=QPushButton("Add .log files…"); add.clicked.connect(self.add_dialog); self.folder_label=QLabel("No project selected — choose a folder or drop Gaussian logs below"); self.folder_label.setObjectName("subtitle")
+        for w in (choose,scan,add): row.addWidget(w)
+        row.addWidget(self.folder_label,1); p.addLayout(row); self.table=DropTable(self); self.table.setMinimumHeight(230); p.addWidget(self.table); page.addWidget(pc,3)
+        middle=QSplitter(); sc,s=card(); sc.setMinimumWidth(410); h=QLabel("STEP 2  ·  CALCULATION SETTINGS"); h.setObjectName("step"); s.addWidget(h); form=QFormLayout()
+        self.reaction_name=QLineEdit("reaction1"); self.tunnel=QComboBox(); self.tunnel.addItems(["Wigner","Eckart"]); self.tunnel.currentTextChanged.connect(self._tunneling_help); self.tunnel_help=QLabel(); self.tunnel_help.setWordWrap(True); self.tunnel_help.setObjectName("subtitle")
+        self.tmin=QDoubleSpinBox(); self.tmin.setRange(1,10000); self.tmin.setValue(300); self.tmin.setSuffix(" K"); self.tmax=QDoubleSpinBox(); self.tmax.setRange(2,20000); self.tmax.setValue(2000); self.tmax.setSuffix(" K"); self.tcount=QSpinBox(); self.tcount.setRange(2,1000); self.tcount.setValue(50); self.thermo=QCheckBox("Generate NASA thermochemistry"); self.thermo.setChecked(True)
+        for label,w in (("Reaction name",self.reaction_name),("Tunneling",self.tunnel),("",self.tunnel_help),("Tmin",self.tmin),("Tmax",self.tmax),("Temperature points",self.tcount)): form.addRow(label,w)
+        s.addLayout(form); s.addWidget(self.thermo); adv=QGroupBox("Advanced Docker settings"); adv.setCheckable(True); adv.setChecked(False); adv.toggled.connect(lambda v:self._advanced(adv,v)); af=QFormLayout(adv); self.image=QLineEdit("reactionmechanismgenerator/rmg:4.0.0"); self.amd64=QCheckBox("Use linux/amd64 compatibility mode"); self.amd64.setChecked(platform.machine().lower() in ("arm64","aarch64")); af.addRow("Docker image",self.image); af.addRow("Platform",self.amd64); s.addWidget(adv); self._advanced(adv,False); s.addStretch(); self._tunneling_help("Wigner")
+        rc,r=card(); h=QLabel("STEP 3  ·  RUN & RESULTS"); h.setObjectName("step"); r.addWidget(h); self.status=QLabel("Ready when your files and roles are complete."); self.status.setWordWrap(True); r.addWidget(self.status); self.progress=QProgressBar(); self.progress.setRange(0,100); r.addWidget(self.progress)
+        br=QHBoxLayout(); self.run_button=QPushButton("Run Arkane"); self.run_button.setObjectName("primary"); self.run_button.clicked.connect(self.run_arkane); self.cancel_button=QPushButton("Cancel run"); self.cancel_button.setObjectName("danger"); self.cancel_button.clicked.connect(self.process.kill); self.cancel_button.hide(); gen=QPushButton("Generate only"); gen.clicked.connect(self.generate); br.addWidget(self.run_button); br.addWidget(gen); br.addWidget(self.cancel_button); br.addStretch(); r.addLayout(br)
+        self.console=QTextEdit(); self.console.setReadOnly(True); self.console.setMinimumHeight(120); self.console.setPlaceholderText("Validation and Arkane output appear here."); r.addWidget(self.console,1); results=QGroupBox("Results"); rl=QHBoxLayout(results); self.result_buttons={}
+        for label,name in (("Output","output.py"),("Arkane log","arkane.log"),("Chemkin","chem.inp"),("Plots","plots"),("Project folder",".")):
+            b=QPushButton(label); b.clicked.connect(lambda _=False,n=name:self.open_result(n)); rl.addWidget(b); self.result_buttons[name]=b
+        r.addWidget(results); middle.addWidget(sc); middle.addWidget(rc); middle.setStretchFactor(1,1); page.addWidget(middle,2)
+    def _advanced(self,box,checked):
+        for w in box.findChildren(QWidget): w.setVisible(checked)
+    def _tunneling_help(self,v): self.tunnel_help.setText("Fast frequency-based approximation; safest default." if v=="Wigner" else "Uses both barrier heights; TS must be above reactants and products.")
+    def choose_project(self):
+        v=QFileDialog.getExistingDirectory(self,"Choose Arkane project folder");
+        if v: self.set_project(Path(v)); self.scan_project()
+    def set_project(self,path):
+        self.project=path.resolve(); self.folder_label.setText(str(self.project)); cfg=self.project/".arkane-runner.json"
+        if cfg.exists():
+            try:
+                d=json.loads(cfg.read_text()); self.tunnel.setCurrentText(d.get("tunneling","Wigner")); self.tmin.setValue(d.get("tmin",300)); self.tmax.setValue(d.get("tmax",2000)); self.tcount.setValue(d.get("tcount",50)); self.image.setText(d.get("docker_image",self.image.text())); self.amd64.setChecked(d.get("force_amd64",self.amd64.isChecked())); self.thermo.setChecked(d.get("thermochemistry",True)); self.reaction_name.setText(d.get("reaction_label","reaction1"))
+            except (OSError,ValueError) as e:self.log(f"Could not load settings: {e}")
+        self._update_results()
+    def scan_project(self):
+        if not self.project:return self.choose_project()
+        paths=sorted(p for p in self.project.iterdir() if p.is_file() and p.suffix.lower()==".log" and p.name.lower() not in ("arkane.log","arkane-runner-docker.log")); g=self.project/"gaussian"
+        if not paths and g.exists():paths=sorted(p for p in g.iterdir() if p.is_file() and p.suffix.lower()==".log")
+        self.add_paths(paths)
+    def add_dialog(self):
+        fs,_=QFileDialog.getOpenFileNames(self,"Choose Gaussian outputs",str(self.project or Path.home()),"Gaussian logs (*.log *.LOG)"); self.add_paths([Path(x) for x in fs])
+    def add_paths(self,paths):
+        cand=[]
+        for p in paths:
+            if p.is_dir():cand.extend(x for x in p.iterdir() if x.suffix.lower()==".log")
+            elif p.suffix.lower()==".log":cand.append(p)
+        known={e.data.path.resolve() for e in self.entries}
+        for p in cand:
+            if p.resolve() in known:continue
+            try:
+                d=parse_gaussian(p); self.entries.append(Entry(d,detect_role(p),p.stem)); known.add(p.resolve()); self.log(f"Loaded {p.name}: {len(d.atoms)} atoms, {len(d.frequencies)} frequencies, {'complete' if d.normal_termination else 'INCOMPLETE'}.")
+            except GaussianParseError as e:self.log(f"ERROR: {e}")
+        self.refresh_table()
+    def refresh_table(self):
+        self.table.setRowCount(len(self.entries))
+        for row,e in enumerate(self.entries):
+            use=QCheckBox(); use.setChecked(e.enabled); use.stateChanged.connect(lambda state,r=row:self._enable(r,state)); self.table.setCellWidget(row,0,use); self.table.setItem(row,1,QTableWidgetItem(("✓ " if e.data.normal_termination else "⚠ ")+e.data.path.name))
+            role=QComboBox(); role.addItems(["Unassigned","Reactant","Product","TS"]); role.setCurrentText(e.role); self._role_color(role,e.role); role.currentTextChanged.connect(lambda v,r=row,c=role:(self._set_role(r,v),self._role_color(c,v))); self.table.setCellWidget(row,2,role)
+            label=QLineEdit(e.label); label.textChanged.connect(lambda v,r=row:self._set_label(r,v)); self.table.setCellWidget(row,3,label); self.table.setItem(row,4,QTableWidgetItem(f"{e.data.charge} / {e.data.multiplicity}")); self.table.setItem(row,5,QTableWidgetItem(f"{len(e.data.frequencies)} · {len(e.data.imaginary_frequencies)} imag")); self.table.setItem(row,6,QTableWidgetItem(e.data.model_chemistry or "Unknown")); b=QPushButton(f"Edit… ({len(e.data.bonds)})"); b.clicked.connect(lambda _=False,r=row:self.edit_bonds(r)); self.table.setCellWidget(row,7,b)
+    def _role_color(self,c,r):c.setStyleSheet(f"QComboBox{{background:{ {'Reactant':'#1d4ed8','Product':'#15803d','TS':'#b45309','Unassigned':'#991b1b'}[r]};color:white;font-weight:600}}")
+    def edit_bonds(self,row):
+        e=self.entries[row]; cur=", ".join(f"{k}:{v}" for k,v in sorted(e.data.bonds.items())); value,ok=QInputDialog.getMultiLineText(self,f"Edit bonds — {e.label}","Comma-separated atom pairs and orders (1-2:1, 2-3:2)",cur)
+        if not ok:return
+        try:
+            parsed={}
+            for part in filter(None,(p.strip() for p in value.split(","))): pair,sep,order=part.partition(":"); parsed[pair.strip()]=int(order) if sep else 1
+            e.data.bonds=parsed; self.refresh_table()
+        except ValueError:QMessageBox.warning(self,"Invalid bonds","Use entries such as 1-2:1, 2-3:2")
+    def _enable(self,r,s):self.entries[r].enabled=s==Qt.Checked.value
+    def _set_role(self,r,v):self.entries[r].role=v
+    def _set_label(self,r,v):self.entries[r].label=v
+    def settings(self):return Settings(self.tunnel.currentText(),self.tmin.value(),self.tmax.value(),self.tcount.value(),"docker",self.image.text().strip(),self.amd64.isChecked(),self.thermo.isChecked(),self.reaction_name.text().strip())
+    def generate(self):
+        if not self.project:QMessageBox.warning(self,"Project required","Choose a project folder first.");return False
+        errors=validate(self.entries,self.settings())
+        if errors:self._status("Please fix the project issues.",True);self.log("VALIDATION FAILED:\n• "+"\n• ".join(errors));QMessageBox.warning(self,"Cannot generate","\n".join(errors));return False
+        try:path=generate_project(self.project,self.entries,self.settings())
+        except (OSError,ValueError) as e:self._status(str(e),True);return False
+        self.log(f"Generated {path.name} and {len([e for e in self.entries if e.enabled])} species files.");self.progress.setValue(20);return True
+    def _docker(self):return shutil.which("docker") or next((p for p in ("/usr/local/bin/docker","/opt/homebrew/bin/docker","/Applications/Docker.app/Contents/Resources/bin/docker") if Path(p).is_file()),"docker")
+    def run_arkane(self):
+        if self.process.state()!=QProcess.NotRunning or not self.generate():return
+        program,args=docker_command(self.project,self.settings());program=self._docker() if program=="docker" else program
+        try:
+            check=subprocess.run([program,"info"],capture_output=True,text=True,timeout=8)
+            if check.returncode:raise OSError
+        except (OSError,subprocess.TimeoutExpired):QMessageBox.critical(self,"Docker is not ready","Open Docker Desktop and wait until its engine is running.");self._status("Docker Desktop is not running.",True);return
+        self.run_started=time.time();self.process_output="";self._disable_results();self.console.clear();self.log(f"Starting Docker image {self.settings().docker_image}…\n");self.progress.setValue(30);self._status("Starting Docker…")
+        try:(self.project/"arkane-runner-docker.log").write_text(f"Starting Docker image {self.settings().docker_image}\n",encoding="utf-8")
+        except OSError:pass
+        self.run_button.setEnabled(False);self.cancel_button.show();self.process.setWorkingDirectory(str(self.project));self.process.start(program,args)
+    def _read_process(self):
+        out=bytes(self.process.readAllStandardOutput()).decode(errors="replace")
+        if not out:return
+        self.process_output+=out;self.console.moveCursor(QTextCursor.End);self.console.insertPlainText(out)
+        if "Loading species" in out:self.progress.setValue(50);self._status("Loading species and statistical mechanics…")
+        if "Saving kinetics" in out:self.progress.setValue(85);self._status("Fitting reaction kinetics…")
+        try:
+            with (self.project/"arkane-runner-docker.log").open("a",encoding="utf-8") as f:f.write(out)
+        except OSError:pass
+    def _process_finished(self,code,_):
+        self._read_process();self.run_button.setEnabled(True);self.cancel_button.hide();self._update_results()
+        if code==0:self.progress.setValue(100);self._status(f"Calculation completed successfully in {time.time()-self.run_started:.1f} seconds.",success=True);self.log("\n✓ Arkane finished successfully.")
+        else:self.progress.setValue(0);msg=self._friendly_error(self.process_output);self._status(msg,True);self.log(f"\nArkane stopped with exit code {code}. {msg}")
+    def _friendly_error(self,o):
+        if "barrier heights" in o and "Eckart" in o:return "Eckart needs positive forward and reverse barriers. Try Wigner and verify the TS."
+        if "cannot execute binary file" in o:return "Container architecture mismatch. Keep linux/amd64 enabled on Apple Silicon."
+        if "permission denied" in o.lower() and "mount" in o.lower():return "Docker cannot access this folder. Enable Desktop sharing in Docker settings."
+        return "Arkane did not complete. Review the final traceback in the console."
+    def _status(self,text,error=False,success=False):self.status.setText(text);self.status.setObjectName("error" if error else "success" if success else "subtitle");self.status.style().unpolish(self.status);self.status.style().polish(self.status)
+    def _disable_results(self):
+        for n,b in self.result_buttons.items():b.setEnabled(n==".")
+    def _update_results(self):
+        for n,b in getattr(self,"result_buttons",{}).items():
+            path=self.project/n if self.project and n!="." else self.project
+            fresh=bool(path and path.exists() and (not self.run_started or path.stat().st_mtime>=self.run_started-1))
+            b.setEnabled(bool(self.project and (n=="." or fresh)))
+    def log(self,m):self.console.append(m)
+    def open_result(self,n):
+        if not self.project:return
+        p=self.project if n=="." else self.project/n
+        if not p.exists():QMessageBox.information(self,"Not available",f"{n} has not been created yet.");return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
+
+def main():
+    app=QApplication(sys.argv);app.setStyle("Fusion");app.setStyleSheet(DARK_THEME);w=MainWindow();w.show();sys.exit(app.exec())
+if __name__=="__main__":main()

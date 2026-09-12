@@ -1,0 +1,29 @@
+# Python environments and build artifacts
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Test and coverage caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# macOS
+.DS_Store
+
+# Arkane calculation outputs and local project state
+.arkane-runner.json
+arkane-runner-docker.log
+arkane.log
+output.py
+chem.inp
+supporting_information.csv
+scratch/
+plots/
+paths/
+gaussian/
+species/
