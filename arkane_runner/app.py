@@ -27,13 +27,13 @@ class LargeStepper(QWidget):
     def __init__(self,spin):
         super().__init__(); spin.setButtonSymbols(QAbstractSpinBox.NoButtons); layout=QHBoxLayout(self); layout.setContentsMargins(0,0,0,0); layout.setSpacing(5); layout.addWidget(spin,1)
         down=QPushButton("▼"); up=QPushButton("▲")
-        for button in (down,up): button.setFixedSize(38,34); button.setAutoRepeat(True); button.setStyleSheet("QPushButton{font-size:16px;font-weight:700;padding:0;background:#2c3d58} QPushButton:hover{background:#3b82f6}")
+        for button in (down,up): button.setFixedSize(27,28); button.setAutoRepeat(True); button.setStyleSheet("QPushButton{font-size:11px;font-weight:600;padding:0;background:#2c3d58} QPushButton:hover{background:#3b82f6}")
         down.clicked.connect(spin.stepDown); up.clicked.connect(spin.stepUp); layout.addWidget(down); layout.addWidget(up)
 
 class DropTable(QTableWidget):
     def __init__(self,owner):
         super().__init__(0,9); self.owner=owner; self.setAcceptDrops(True); self.setAlternatingRowColors(True); self.setSelectionBehavior(QTableWidget.SelectRows); self.cellClicked.connect(owner.table_cell_clicked)
-        self.setHorizontalHeaderLabels(["Remove","Use","File","Role","Label","Charge / Mult","Frequencies","Model","Bonds"]); self.horizontalHeader().setSectionResizeMode(2,QHeaderView.Stretch); self.horizontalHeader().setSectionResizeMode(4,QHeaderView.Stretch); self.setColumnWidth(0,68); self.setColumnWidth(1,58); self.setColumnWidth(7,150); self.setColumnWidth(8,100)
+        self.setHorizontalHeaderLabels(["","Use","File","Role","Label","Charge / Mult","Frequencies","Model","Bonds"]); self.horizontalHeader().setSectionResizeMode(2,QHeaderView.Stretch); self.horizontalHeader().setSectionResizeMode(4,QHeaderView.Stretch); self.setColumnWidth(0,38); self.setColumnWidth(1,58); self.setColumnWidth(7,150); self.setColumnWidth(8,100)
     def dragEnterEvent(self,e):
         if e.mimeData().hasUrls(): e.acceptProposedAction()
     def dropEvent(self,e): self.owner.add_paths([Path(u.toLocalFile()) for u in e.mimeData().urls()]); e.acceptProposedAction()
@@ -109,7 +109,7 @@ class MainWindow(QMainWindow):
     def refresh_table(self):
         self.table.setRowCount(len(self.entries))
         for row,e in enumerate(self.entries):
-            remove=QPushButton("×"); remove.setToolTip(f"Remove {e.data.path.name} from this workspace (original file is kept)"); remove.setStyleSheet("QPushButton{background:#3b1d2a;color:#fca5a5;border-color:#7f1d1d;font-size:18px;padding:2px} QPushButton:hover{background:#7f1d1d;color:white}"); remove.clicked.connect(lambda _=False,r=row:self.remove_row(r)); self.table.setCellWidget(row,0,remove)
+            remove=QPushButton("×"); remove.setFixedSize(25,25); remove.setToolTip(f"Remove {e.data.path.name} from this workspace (original file is kept)"); remove.setStyleSheet("QPushButton{background:#3b1d2a;color:#fca5a5;border:1px solid #7f1d1d;border-radius:5px;font-size:14px;padding:0} QPushButton:hover{background:#7f1d1d;color:white}"); remove.clicked.connect(lambda _=False,r=row:self.remove_row(r)); holder=QWidget(); holder_layout=QHBoxLayout(holder); holder_layout.setContentsMargins(4,2,4,2); holder_layout.addWidget(remove,0,Qt.AlignCenter); self.table.setCellWidget(row,0,holder)
             use=QTableWidgetItem("✓" if e.enabled else ""); use.setTextAlignment(Qt.AlignCenter); use.setToolTip("Click anywhere in this cell to include or exclude this molecule"); self.table.setItem(row,1,use); self.table.setItem(row,2,QTableWidgetItem(("✓ " if e.data.normal_termination else "⚠ ")+e.data.path.name))
             role=QComboBox(); role.addItems(["Unassigned","Reactant","Product","TS"]); role.setCurrentText(e.role); self._role_color(role,e.role); role.currentTextChanged.connect(lambda v,r=row,c=role:(self._set_role(r,v),self._role_color(c,v))); self.table.setCellWidget(row,3,role)
             label=QLineEdit(e.label); label.textChanged.connect(lambda v,r=row:self._set_label(r,v)); self.table.setCellWidget(row,4,label); self.table.setItem(row,5,QTableWidgetItem(f"{e.data.charge} / {e.data.multiplicity}")); self.table.setItem(row,6,QTableWidgetItem(f"{len(e.data.frequencies)} · {len(e.data.imaginary_frequencies)} imag")); self.table.setItem(row,7,QTableWidgetItem(e.data.model_chemistry or "Unknown")); b=QPushButton(f"Edit… ({len(e.data.bonds)})"); b.clicked.connect(lambda _=False,r=row:self.edit_bonds(r)); self.table.setCellWidget(row,8,b)
