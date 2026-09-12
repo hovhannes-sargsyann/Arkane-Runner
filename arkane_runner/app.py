@@ -11,6 +11,7 @@ from .project import Entry, Settings, docker_command, generate_project, validate
 DARK_THEME="""
 QWidget{background:#0b1220;color:#e5e7eb;font-size:13px} QMainWindow{background:#080e19} QLabel{background:transparent;color:#dbe4f0}
 QLabel#title{font-size:24px;font-weight:700;color:#f8fafc} QLabel#subtitle{color:#94a3b8} QLabel#step{color:#7dd3fc;font-size:12px;font-weight:700} QLabel#success{color:#86efac;font-weight:600} QLabel#error{color:#fca5a5;font-weight:600}
+QLabel#dropzone{background:#0e2034;color:#7dd3fc;border:1px dashed #3b82f6;border-radius:8px;padding:10px;font-weight:600}
 QFrame#card{background:#111a2b;border:1px solid #293750;border-radius:10px} QGroupBox{border:1px solid #334155;border-radius:7px;margin-top:12px;padding-top:9px;color:#aebed2} QGroupBox::title{subcontrol-origin:margin;left:10px;padding:0 5px}
 QPushButton{background:#24324a;border:1px solid #405274;border-radius:7px;padding:8px 13px;color:#f3f7ff} QPushButton:hover{background:#304361;border-color:#6ea8fe} QPushButton:disabled{background:#172033;color:#64748b;border-color:#293548} QPushButton#primary{background:#2563eb;border-color:#60a5fa;font-size:15px;font-weight:700;padding:11px 24px} QPushButton#danger{background:#7f1d1d;border-color:#dc2626}
 QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:#182235;color:#f1f5f9;border:1px solid #3a4a63;border-radius:6px;padding:6px 8px;selection-background-color:#2563eb} QLineEdit:focus,QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus,QTextEdit:focus{border-color:#60a5fa} QComboBox QAbstractItemView{background:#182235;color:#f1f5f9;selection-background-color:#2563eb}
@@ -31,7 +32,7 @@ class DropTable(QTableWidget):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle("Arkane Runner"); self.resize(1180,820); self.project=None; self.entries=[]; self.run_started=0.; self.process_output=""
+        super().__init__(); self.setWindowTitle("Arkane Runner"); self.resize(1180,820); self.setAcceptDrops(True); self.project=None; self.entries=[]; self.run_started=0.; self.process_output=""
         self.process=QProcess(self); self.process.setProcessChannelMode(QProcess.MergedChannels); self.process.readyReadStandardOutput.connect(self._read_process); self.process.finished.connect(self._process_finished); self._build_ui(); self._update_results()
     def _build_ui(self):
         c=QWidget(); self.setCentralWidget(c); page=QVBoxLayout(c); page.setContentsMargins(18,16,18,16); page.setSpacing(12)
@@ -39,9 +40,10 @@ class MainWindow(QMainWindow):
         if ip.exists(): icon.setPixmap(QPixmap(str(ip)).scaled(54,54,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         titles=QVBoxLayout(); title=QLabel("Arkane Runner"); title.setObjectName("title"); sub=QLabel("Gaussian → Arkane 4.0 kinetics workspace"); sub.setObjectName("subtitle"); titles.addWidget(title); titles.addWidget(sub); head.addWidget(icon); head.addLayout(titles); head.addStretch(); page.addLayout(head)
         pc,p=card(); st=QLabel("STEP 1  ·  PROJECT & GAUSSIAN FILES"); st.setObjectName("step"); p.addWidget(st); row=QHBoxLayout()
-        choose=QPushButton("Choose project…"); choose.clicked.connect(self.choose_project); scan=QPushButton("Scan folder"); scan.clicked.connect(self.scan_project); add=QPushButton("Add .log files…"); add.clicked.connect(self.add_dialog); self.folder_label=QLabel("No project selected — choose a folder or drop Gaussian logs below"); self.folder_label.setObjectName("subtitle")
-        for w in (choose,scan,add): row.addWidget(w)
+        choose=QPushButton("Choose project…"); choose.clicked.connect(self.choose_project); scan=QPushButton("Scan folder"); scan.clicked.connect(self.scan_project); add=QPushButton("Add .log files…"); add.clicked.connect(self.add_dialog); remove=QPushButton("Remove selected"); remove.clicked.connect(self.remove_selected); remove.setToolTip("Remove selected rows from this workspace. Original files are not deleted."); self.folder_label=QLabel("No project selected — choose a folder or drop Gaussian logs below"); self.folder_label.setObjectName("subtitle")
+        for w in (choose,scan,add,remove): row.addWidget(w)
         row.addWidget(self.folder_label,1); p.addLayout(row); self.table=DropTable(self); self.table.setMinimumHeight(230); p.addWidget(self.table); page.addWidget(pc,3)
+        drop_hint=QLabel("↓  Drop Gaussian .log / .LOG files here from Finder or the Desktop"); drop_hint.setObjectName("dropzone"); drop_hint.setAlignment(Qt.AlignCenter); p.insertWidget(2,drop_hint)
         middle=QSplitter(); sc,s=card(); sc.setMinimumWidth(410); h=QLabel("STEP 2  ·  CALCULATION SETTINGS"); h.setObjectName("step"); s.addWidget(h); form=QFormLayout()
         self.reaction_name=QLineEdit("reaction1"); self.tunnel=QComboBox(); self.tunnel.addItems(["Wigner","Eckart"]); self.tunnel.currentTextChanged.connect(self._tunneling_help); self.tunnel_help=QLabel(); self.tunnel_help.setWordWrap(True); self.tunnel_help.setObjectName("subtitle")
         self.tmin=QDoubleSpinBox(); self.tmin.setRange(1,10000); self.tmin.setValue(300); self.tmin.setSuffix(" K"); self.tmax=QDoubleSpinBox(); self.tmax.setRange(2,20000); self.tmax.setValue(2000); self.tmax.setSuffix(" K"); self.tcount=QSpinBox(); self.tcount.setRange(2,1000); self.tcount.setValue(50); self.thermo=QCheckBox("Generate NASA thermochemistry"); self.thermo.setChecked(True)
@@ -73,6 +75,10 @@ class MainWindow(QMainWindow):
         self.add_paths(paths)
     def add_dialog(self):
         fs,_=QFileDialog.getOpenFileNames(self,"Choose Gaussian outputs",str(self.project or Path.home()),"Gaussian logs (*.log *.LOG)"); self.add_paths([Path(x) for x in fs])
+    def dragEnterEvent(self,event):
+        if event.mimeData().hasUrls() and any(Path(u.toLocalFile()).suffix.lower()==".log" or Path(u.toLocalFile()).is_dir() for u in event.mimeData().urls()):event.acceptProposedAction()
+    def dropEvent(self,event):
+        self.add_paths([Path(u.toLocalFile()) for u in event.mimeData().urls()]);event.acceptProposedAction()
     def add_paths(self,paths):
         cand=[]
         for p in paths:
@@ -85,6 +91,13 @@ class MainWindow(QMainWindow):
                 d=parse_gaussian(p); self.entries.append(Entry(d,detect_role(p),p.stem)); known.add(p.resolve()); self.log(f"Loaded {p.name}: {len(d.atoms)} atoms, {len(d.frequencies)} frequencies, {'complete' if d.normal_termination else 'INCOMPLETE'}.")
             except GaussianParseError as e:self.log(f"ERROR: {e}")
         self.refresh_table()
+    def remove_selected(self):
+        rows=sorted({index.row() for index in self.table.selectionModel().selectedRows()},reverse=True)
+        if not rows:
+            QMessageBox.information(self,"Select molecules","Select one or more table rows to remove from the workspace.");return
+        names=[self.entries[row].data.path.name for row in rows]
+        for row in rows:self.entries.pop(row)
+        self.refresh_table();self.log("Removed from workspace: "+", ".join(reversed(names))+". Original files were not deleted.");self._status(f"Removed {len(rows)} molecule file{'s' if len(rows)!=1 else ''} from this workspace.")
     def refresh_table(self):
         self.table.setRowCount(len(self.entries))
         for row,e in enumerate(self.entries):
