@@ -4,7 +4,7 @@ import json, platform, shutil, subprocess, sys, time
 from pathlib import Path
 from PySide6.QtCore import QProcess, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap, QTextCursor
-from PySide6.QtWidgets import (QApplication,QCheckBox,QComboBox,QDoubleSpinBox,QFileDialog,QFormLayout,QFrame,QGroupBox,QHBoxLayout,QHeaderView,QInputDialog,QLabel,QLineEdit,QMainWindow,QMessageBox,QProgressBar,QPushButton,QSpinBox,QSplitter,QTableWidget,QTableWidgetItem,QTextEdit,QVBoxLayout,QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox,QApplication,QCheckBox,QComboBox,QDoubleSpinBox,QFileDialog,QFormLayout,QFrame,QGroupBox,QHBoxLayout,QHeaderView,QInputDialog,QLabel,QLineEdit,QMainWindow,QMessageBox,QProgressBar,QPushButton,QSpinBox,QSplitter,QTableWidget,QTableWidgetItem,QTextEdit,QVBoxLayout,QWidget)
 from .gaussian import GaussianParseError, detect_role, parse_gaussian
 from .project import Entry, Settings, docker_command, generate_project, validate
 
@@ -17,15 +17,23 @@ QPushButton{background:#24324a;border:1px solid #405274;border-radius:7px;paddin
 QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QTextEdit{background:#182235;color:#f1f5f9;border:1px solid #3a4a63;border-radius:6px;padding:6px 8px;selection-background-color:#2563eb} QLineEdit:focus,QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus,QTextEdit:focus{border-color:#60a5fa} QComboBox QAbstractItemView{background:#182235;color:#f1f5f9;selection-background-color:#2563eb}
 QTableWidget{background:#0e1726;alternate-background-color:#131e30;gridline-color:#26354b;border:1px solid #34425a;border-radius:7px;selection-background-color:#1d4ed8} QHeaderView::section{background:#202d43;color:#e8eef8;border:none;border-right:1px solid #394963;border-bottom:1px solid #445572;padding:7px;font-weight:600}
 QProgressBar{background:#182235;border:1px solid #34445d;border-radius:6px;text-align:center;height:18px} QProgressBar::chunk{background:#2563eb;border-radius:5px} QCheckBox{background:transparent;spacing:7px} QToolTip{background:#26344b;color:#f8fafc;border:1px solid #64748b;padding:4px} QScrollBar:vertical,QScrollBar:horizontal{background:#111827;border:none} QScrollBar::handle:vertical,QScrollBar::handle:horizontal{background:#465873;border-radius:5px;min-height:24px;min-width:24px} QScrollBar::add-line,QScrollBar::sub-line{width:0;height:0} QSplitter::handle{background:#2b3a51}
+QSpinBox::up-button,QDoubleSpinBox::up-button{width:30px;min-height:16px;background:#2c3d58;border-left:1px solid #526784;border-bottom:1px solid #526784;border-top-right-radius:5px} QSpinBox::down-button,QDoubleSpinBox::down-button{width:30px;min-height:16px;background:#2c3d58;border-left:1px solid #526784;border-top:1px solid #526784;border-bottom-right-radius:5px} QSpinBox::up-button:hover,QSpinBox::down-button:hover,QDoubleSpinBox::up-button:hover,QDoubleSpinBox::down-button:hover{background:#3b82f6} QSpinBox::up-arrow,QSpinBox::down-arrow,QDoubleSpinBox::up-arrow,QDoubleSpinBox::down-arrow{width:13px;height:13px}
 """
 
 def card():
     f=QFrame(); f.setObjectName("card"); l=QVBoxLayout(f); l.setContentsMargins(16,14,16,14); l.setSpacing(10); return f,l
 
+class LargeStepper(QWidget):
+    def __init__(self,spin):
+        super().__init__(); spin.setButtonSymbols(QAbstractSpinBox.NoButtons); layout=QHBoxLayout(self); layout.setContentsMargins(0,0,0,0); layout.setSpacing(5); layout.addWidget(spin,1)
+        down=QPushButton("▼"); up=QPushButton("▲")
+        for button in (down,up): button.setFixedSize(38,34); button.setAutoRepeat(True); button.setStyleSheet("QPushButton{font-size:16px;font-weight:700;padding:0;background:#2c3d58} QPushButton:hover{background:#3b82f6}")
+        down.clicked.connect(spin.stepDown); up.clicked.connect(spin.stepUp); layout.addWidget(down); layout.addWidget(up)
+
 class DropTable(QTableWidget):
     def __init__(self,owner):
-        super().__init__(0,8); self.owner=owner; self.setAcceptDrops(True); self.setAlternatingRowColors(True); self.setSelectionBehavior(QTableWidget.SelectRows)
-        self.setHorizontalHeaderLabels(["Use","File","Role","Label","Charge / Mult","Frequencies","Model","Bonds"]); self.horizontalHeader().setSectionResizeMode(1,QHeaderView.Stretch); self.horizontalHeader().setSectionResizeMode(3,QHeaderView.Stretch); self.setColumnWidth(6,150); self.setColumnWidth(7,100)
+        super().__init__(0,9); self.owner=owner; self.setAcceptDrops(True); self.setAlternatingRowColors(True); self.setSelectionBehavior(QTableWidget.SelectRows); self.cellClicked.connect(owner.table_cell_clicked)
+        self.setHorizontalHeaderLabels(["Remove","Use","File","Role","Label","Charge / Mult","Frequencies","Model","Bonds"]); self.horizontalHeader().setSectionResizeMode(2,QHeaderView.Stretch); self.horizontalHeader().setSectionResizeMode(4,QHeaderView.Stretch); self.setColumnWidth(0,68); self.setColumnWidth(1,58); self.setColumnWidth(7,150); self.setColumnWidth(8,100)
     def dragEnterEvent(self,e):
         if e.mimeData().hasUrls(): e.acceptProposedAction()
     def dropEvent(self,e): self.owner.add_paths([Path(u.toLocalFile()) for u in e.mimeData().urls()]); e.acceptProposedAction()
@@ -40,14 +48,14 @@ class MainWindow(QMainWindow):
         if ip.exists(): icon.setPixmap(QPixmap(str(ip)).scaled(54,54,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         titles=QVBoxLayout(); title=QLabel("Arkane Runner"); title.setObjectName("title"); sub=QLabel("Gaussian → Arkane 4.0 kinetics workspace"); sub.setObjectName("subtitle"); titles.addWidget(title); titles.addWidget(sub); head.addWidget(icon); head.addLayout(titles); head.addStretch(); page.addLayout(head)
         pc,p=card(); st=QLabel("STEP 1  ·  PROJECT & GAUSSIAN FILES"); st.setObjectName("step"); p.addWidget(st); row=QHBoxLayout()
-        choose=QPushButton("Choose project…"); choose.clicked.connect(self.choose_project); scan=QPushButton("Scan folder"); scan.clicked.connect(self.scan_project); add=QPushButton("Add .log files…"); add.clicked.connect(self.add_dialog); remove=QPushButton("Remove selected"); remove.clicked.connect(self.remove_selected); remove.setToolTip("Remove selected rows from this workspace. Original files are not deleted."); self.folder_label=QLabel("No project selected — choose a folder or drop Gaussian logs below"); self.folder_label.setObjectName("subtitle")
-        for w in (choose,scan,add,remove): row.addWidget(w)
+        choose=QPushButton("Choose project…"); choose.clicked.connect(self.choose_project); scan=QPushButton("Scan folder"); scan.clicked.connect(self.scan_project); add=QPushButton("Add .log files…"); add.clicked.connect(self.add_dialog); self.folder_label=QLabel("No project selected — choose a folder or drop Gaussian logs below"); self.folder_label.setObjectName("subtitle")
+        for w in (choose,scan,add): row.addWidget(w)
         row.addWidget(self.folder_label,1); p.addLayout(row); self.table=DropTable(self); self.table.setMinimumHeight(230); p.addWidget(self.table); page.addWidget(pc,3)
         drop_hint=QLabel("↓  Drop Gaussian .log / .LOG files here from Finder or the Desktop"); drop_hint.setObjectName("dropzone"); drop_hint.setAlignment(Qt.AlignCenter); p.insertWidget(2,drop_hint)
         middle=QSplitter(); sc,s=card(); sc.setMinimumWidth(410); h=QLabel("STEP 2  ·  CALCULATION SETTINGS"); h.setObjectName("step"); s.addWidget(h); form=QFormLayout()
         self.reaction_name=QLineEdit("reaction1"); self.tunnel=QComboBox(); self.tunnel.addItems(["Wigner","Eckart"]); self.tunnel.currentTextChanged.connect(self._tunneling_help); self.tunnel_help=QLabel(); self.tunnel_help.setWordWrap(True); self.tunnel_help.setObjectName("subtitle")
         self.tmin=QDoubleSpinBox(); self.tmin.setRange(1,10000); self.tmin.setValue(300); self.tmin.setSuffix(" K"); self.tmax=QDoubleSpinBox(); self.tmax.setRange(2,20000); self.tmax.setValue(2000); self.tmax.setSuffix(" K"); self.tcount=QSpinBox(); self.tcount.setRange(2,1000); self.tcount.setValue(50); self.thermo=QCheckBox("Generate NASA thermochemistry"); self.thermo.setChecked(True)
-        for label,w in (("Reaction name",self.reaction_name),("Tunneling",self.tunnel),("",self.tunnel_help),("Tmin",self.tmin),("Tmax",self.tmax),("Temperature points",self.tcount)): form.addRow(label,w)
+        for label,w in (("Reaction name",self.reaction_name),("Tunneling",self.tunnel),("",self.tunnel_help),("Tmin",LargeStepper(self.tmin)),("Tmax",LargeStepper(self.tmax)),("Temperature points",LargeStepper(self.tcount))): form.addRow(label,w)
         s.addLayout(form); s.addWidget(self.thermo); adv=QGroupBox("Advanced Docker settings"); adv.setCheckable(True); adv.setChecked(False); adv.toggled.connect(lambda v:self._advanced(adv,v)); af=QFormLayout(adv); self.image=QLineEdit("reactionmechanismgenerator/rmg:4.0.0"); self.amd64=QCheckBox("Use linux/amd64 compatibility mode"); self.amd64.setChecked(platform.machine().lower() in ("arm64","aarch64")); af.addRow("Docker image",self.image); af.addRow("Platform",self.amd64); s.addWidget(adv); self._advanced(adv,False); s.addStretch(); self._tunneling_help("Wigner")
         rc,r=card(); h=QLabel("STEP 3  ·  RUN & RESULTS"); h.setObjectName("step"); r.addWidget(h); self.status=QLabel("Ready when your files and roles are complete."); self.status.setWordWrap(True); r.addWidget(self.status); self.progress=QProgressBar(); self.progress.setRange(0,100); r.addWidget(self.progress)
         br=QHBoxLayout(); self.run_button=QPushButton("Run Arkane"); self.run_button.setObjectName("primary"); self.run_button.clicked.connect(self.run_arkane); self.cancel_button=QPushButton("Cancel run"); self.cancel_button.setObjectName("danger"); self.cancel_button.clicked.connect(self.process.kill); self.cancel_button.hide(); gen=QPushButton("Generate only"); gen.clicked.connect(self.generate); br.addWidget(self.run_button); br.addWidget(gen); br.addWidget(self.cancel_button); br.addStretch(); r.addLayout(br)
@@ -101,9 +109,15 @@ class MainWindow(QMainWindow):
     def refresh_table(self):
         self.table.setRowCount(len(self.entries))
         for row,e in enumerate(self.entries):
-            use=QCheckBox(); use.setChecked(e.enabled); use.stateChanged.connect(lambda state,r=row:self._enable(r,state)); self.table.setCellWidget(row,0,use); self.table.setItem(row,1,QTableWidgetItem(("✓ " if e.data.normal_termination else "⚠ ")+e.data.path.name))
-            role=QComboBox(); role.addItems(["Unassigned","Reactant","Product","TS"]); role.setCurrentText(e.role); self._role_color(role,e.role); role.currentTextChanged.connect(lambda v,r=row,c=role:(self._set_role(r,v),self._role_color(c,v))); self.table.setCellWidget(row,2,role)
-            label=QLineEdit(e.label); label.textChanged.connect(lambda v,r=row:self._set_label(r,v)); self.table.setCellWidget(row,3,label); self.table.setItem(row,4,QTableWidgetItem(f"{e.data.charge} / {e.data.multiplicity}")); self.table.setItem(row,5,QTableWidgetItem(f"{len(e.data.frequencies)} · {len(e.data.imaginary_frequencies)} imag")); self.table.setItem(row,6,QTableWidgetItem(e.data.model_chemistry or "Unknown")); b=QPushButton(f"Edit… ({len(e.data.bonds)})"); b.clicked.connect(lambda _=False,r=row:self.edit_bonds(r)); self.table.setCellWidget(row,7,b)
+            remove=QPushButton("×"); remove.setToolTip(f"Remove {e.data.path.name} from this workspace (original file is kept)"); remove.setStyleSheet("QPushButton{background:#3b1d2a;color:#fca5a5;border-color:#7f1d1d;font-size:18px;padding:2px} QPushButton:hover{background:#7f1d1d;color:white}"); remove.clicked.connect(lambda _=False,r=row:self.remove_row(r)); self.table.setCellWidget(row,0,remove)
+            use=QTableWidgetItem("✓" if e.enabled else ""); use.setTextAlignment(Qt.AlignCenter); use.setToolTip("Click anywhere in this cell to include or exclude this molecule"); self.table.setItem(row,1,use); self.table.setItem(row,2,QTableWidgetItem(("✓ " if e.data.normal_termination else "⚠ ")+e.data.path.name))
+            role=QComboBox(); role.addItems(["Unassigned","Reactant","Product","TS"]); role.setCurrentText(e.role); self._role_color(role,e.role); role.currentTextChanged.connect(lambda v,r=row,c=role:(self._set_role(r,v),self._role_color(c,v))); self.table.setCellWidget(row,3,role)
+            label=QLineEdit(e.label); label.textChanged.connect(lambda v,r=row:self._set_label(r,v)); self.table.setCellWidget(row,4,label); self.table.setItem(row,5,QTableWidgetItem(f"{e.data.charge} / {e.data.multiplicity}")); self.table.setItem(row,6,QTableWidgetItem(f"{len(e.data.frequencies)} · {len(e.data.imaginary_frequencies)} imag")); self.table.setItem(row,7,QTableWidgetItem(e.data.model_chemistry or "Unknown")); b=QPushButton(f"Edit… ({len(e.data.bonds)})"); b.clicked.connect(lambda _=False,r=row:self.edit_bonds(r)); self.table.setCellWidget(row,8,b)
+    def table_cell_clicked(self,row,column):
+        if column!=1:return
+        self.entries[row].enabled=not self.entries[row].enabled; self.table.item(row,1).setText("✓" if self.entries[row].enabled else ""); self._status(f"{self.entries[row].label} will {'be used' if self.entries[row].enabled else 'not be used'} in the calculation.")
+    def remove_row(self,row):
+        name=self.entries[row].data.path.name; self.entries.pop(row); self.refresh_table(); self.log(f"Removed from workspace: {name}. Original file was not deleted."); self._status(f"Removed {name} from this workspace.")
     def _role_color(self,c,r):c.setStyleSheet(f"QComboBox{{background:{ {'Reactant':'#1d4ed8','Product':'#15803d','TS':'#b45309','Unassigned':'#991b1b'}[r]};color:white;font-weight:600}}")
     def edit_bonds(self,row):
         e=self.entries[row]; cur=", ".join(f"{k}:{v}" for k,v in sorted(e.data.bonds.items())); value,ok=QInputDialog.getMultiLineText(self,f"Edit bonds — {e.label}","Comma-separated atom pairs and orders (1-2:1, 2-3:2)",cur)

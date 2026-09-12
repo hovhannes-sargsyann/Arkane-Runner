@@ -8,7 +8,7 @@ The desktop interface uses a high-contrast dark theme designed for long-running 
 
 - Parses the last Standard/Input orientation, final charge/multiplicity, all frequency blocks, and route/model chemistry.
 - Accepts Gaussian logs by file picker, folder scan, or drag-and-drop from Finder/Desktop anywhere on the window.
-- Keeps a separate **Use** choice for calculation inclusion and **Remove selected** action for workspace cleanup; removing a row never deletes its original file.
+- Makes the entire **Use** cell clickable for calculation inclusion/exclusion and provides a per-row remove button on the far left; removing a row never deletes its original file.
 - Infers a conservative single-bond graph using covalent radii and valence caps. The bond field is editable before generation using entries such as `1-2:1, 2-3:2`. It deliberately does **not** guess double/triple/aromatic bond orders.
 - Validates one or more reactants, one or more products, exactly one TS, unique labels, sensible temperatures, and one imaginary TS frequency.
 - Rejects Gaussian files without normal termination and detects inconsistent model chemistries.
