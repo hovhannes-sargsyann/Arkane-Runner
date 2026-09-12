@@ -24,6 +24,9 @@ QSpinBox::up-button,QDoubleSpinBox::up-button{width:30px;min-height:16px;backgro
 def card():
     f=QFrame(); f.setObjectName("card"); l=QVBoxLayout(f); l.setContentsMargins(16,14,16,14); l.setSpacing(10); return f,l
 
+def locked_item(text):
+    item=QTableWidgetItem(text); item.setFlags(item.flags() & ~Qt.ItemIsEditable); return item
+
 class LargeStepper(QWidget):
     def __init__(self,spin):
         super().__init__(); spin.setButtonSymbols(QAbstractSpinBox.NoButtons); layout=QHBoxLayout(self); layout.setContentsMargins(0,0,0,0); layout.setSpacing(5); layout.addWidget(spin,1)
@@ -66,6 +69,7 @@ class MainWindow(QMainWindow):
         r.addWidget(results); middle.addWidget(sc); middle.addWidget(rc); middle.setStretchFactor(1,1); page.addWidget(middle,2)
     def _advanced(self,box,checked):
         for w in box.findChildren(QWidget): w.setVisible(checked)
+        box.setFlat(not checked); box.setMaximumHeight(16777215 if checked else 28); box.setStyleSheet("" if checked else "QGroupBox{border:0;margin-top:0;padding-top:0} QGroupBox::title{subcontrol-origin:margin;left:0;padding:0}")
     def _tunneling_help(self,v): self.tunnel_help.setText("Fast frequency-based approximation; safest default." if v=="Wigner" else "Uses both barrier heights; TS must be above reactants and products.")
     def choose_project(self):
         v=QFileDialog.getExistingDirectory(self,"Choose Arkane project folder");
@@ -108,18 +112,19 @@ class MainWindow(QMainWindow):
         for row in rows:self.entries.pop(row)
         self.refresh_table();self.log("Removed from workspace: "+", ".join(reversed(names))+". Original files were not deleted.");self._status(f"Removed {len(rows)} molecule file{'s' if len(rows)!=1 else ''} from this workspace.")
     def refresh_table(self):
+        self.table.clearContents()
         self.table.setRowCount(len(self.entries))
         for row,e in enumerate(self.entries):
             remove=QPushButton("×"); remove.setFixedSize(25,25); remove.setToolTip(f"Remove {e.data.path.name} from this workspace (original file is kept)"); remove.setStyleSheet("QPushButton{background:#3b1d2a;color:#fca5a5;border:1px solid #7f1d1d;border-radius:5px;font-size:14px;padding:0} QPushButton:hover{background:#7f1d1d;color:white}"); remove.clicked.connect(lambda _=False,r=row:self.remove_row(r)); holder=QWidget(); holder_layout=QHBoxLayout(holder); holder_layout.setContentsMargins(4,2,4,2); holder_layout.addWidget(remove,0,Qt.AlignCenter); self.table.setCellWidget(row,0,holder)
-            use=QTableWidgetItem("✓" if e.enabled else ""); use.setTextAlignment(Qt.AlignCenter); use.setToolTip("Click anywhere in this cell to include or exclude this molecule"); self.table.setItem(row,1,use); self.table.setItem(row,2,QTableWidgetItem(("✓ " if e.data.normal_termination else "⚠ ")+e.data.path.name))
+            use=locked_item("✓" if e.enabled else ""); use.setTextAlignment(Qt.AlignCenter); use.setToolTip("Click anywhere in this cell to include or exclude this molecule"); self.table.setItem(row,1,use); file_item=locked_item(e.data.path.name); file_item.setToolTip("Gaussian terminated normally" if e.data.normal_termination else "Warning: normal Gaussian termination was not found"); self.table.setItem(row,2,file_item)
             role=QComboBox(); role.addItems(["Unassigned","Reactant","Product","TS"]); role.setCurrentText(e.role); self._role_color(role,e.role); role.currentTextChanged.connect(lambda v,r=row,c=role:(self._set_role(r,v),self._role_color(c,v))); self.table.setCellWidget(row,3,role)
-            label=QLineEdit(e.label); label.textChanged.connect(lambda v,r=row:self._set_label(r,v)); self.table.setCellWidget(row,4,label); self.table.setItem(row,5,QTableWidgetItem(f"{e.data.charge} / {e.data.multiplicity}")); self.table.setItem(row,6,QTableWidgetItem(f"{len(e.data.frequencies)} · {len(e.data.imaginary_frequencies)} imag")); self.table.setItem(row,7,QTableWidgetItem(e.data.model_chemistry or "Unknown")); b=QPushButton(f"Edit… ({len(e.data.bonds)})"); b.clicked.connect(lambda _=False,r=row:self.edit_bonds(r)); self.table.setCellWidget(row,8,b)
+            self.table.setItem(row,4,locked_item(e.label)); self.table.setItem(row,5,locked_item(f"{e.data.charge} / {e.data.multiplicity}")); self.table.setItem(row,6,locked_item(f"{len(e.data.frequencies)} · {len(e.data.imaginary_frequencies)} imag")); self.table.setItem(row,7,locked_item(e.data.model_chemistry or "Unknown")); b=QPushButton(f"Edit… ({len(e.data.bonds)})"); b.clicked.connect(lambda _=False,r=row:self.edit_bonds(r)); self.table.setCellWidget(row,8,b)
     def table_cell_clicked(self,row,column):
         if column!=1:return
         self.entries[row].enabled=not self.entries[row].enabled; self.table.item(row,1).setText("✓" if self.entries[row].enabled else ""); self._status(f"{self.entries[row].label} will {'be used' if self.entries[row].enabled else 'not be used'} in the calculation.")
     def remove_row(self,row):
         name=self.entries[row].data.path.name; self.entries.pop(row); self.refresh_table(); self.log(f"Removed from workspace: {name}. Original file was not deleted."); self._status(f"Removed {name} from this workspace.")
-    def _role_color(self,c,r):c.setStyleSheet(f"QComboBox{{background:{ {'Reactant':'#1d4ed8','Product':'#15803d','TS':'#b45309','Unassigned':'#991b1b'}[r]};color:white;font-weight:600}}")
+    def _role_color(self,c,r):c.setStyleSheet(f"QComboBox{{background:{ {'Reactant':'#fee440','Product':'#04e762','TS':'#64dfdf','Unassigned':'#edede9'}[r]};color:#050505;font-weight:700}}")
     def edit_bonds(self,row):
         e=self.entries[row]; cur=", ".join(f"{k}:{v}" for k,v in sorted(e.data.bonds.items())); value,ok=QInputDialog.getMultiLineText(self,f"Edit bonds — {e.label}","Comma-separated atom pairs and orders (1-2:1, 2-3:2)",cur)
         if not ok:return
@@ -130,7 +135,6 @@ class MainWindow(QMainWindow):
         except ValueError:QMessageBox.warning(self,"Invalid bonds","Use entries such as 1-2:1, 2-3:2")
     def _enable(self,r,s):self.entries[r].enabled=s==Qt.Checked.value
     def _set_role(self,r,v):self.entries[r].role=v
-    def _set_label(self,r,v):self.entries[r].label=v
     def settings(self):return Settings(self.tunnel.currentText(),self.tmin.value(),self.tmax.value(),self.tcount.value(),"docker",self.image.text().strip(),self.amd64.isChecked(),self.thermo.isChecked(),self.reaction_name.text().strip())
     def generate(self):
         if not self.project:QMessageBox.warning(self,"Project required","Choose a project folder first.");return False
