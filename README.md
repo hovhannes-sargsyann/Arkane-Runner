@@ -17,6 +17,7 @@ The desktop interface uses a high-contrast dark theme designed for long-running 
 - Provides reaction naming, optional NASA thermochemistry, staged progress, readable common-error summaries, and run-specific result buttons.
 - Runs Docker without a shell on the host and streams combined stdout/stderr live.
 - Opens common Arkane outputs directly from the application.
+- Opens an interactive rate-constant graph beside the Output button, comparing classical TST with tunneling-corrected rates on a logarithmic scale; graphs can be saved as PNG.
 
 ## Install and run
 

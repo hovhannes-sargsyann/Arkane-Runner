@@ -2,6 +2,7 @@ from pathlib import Path
 
 from arkane_runner.gaussian import detect_role, infer_bonds, Atom, parse_gaussian
 from arkane_runner.project import Entry, Settings, docker_command, generate_project, validate
+from arkane_runner.rate_plot import parse_rate_table
 
 
 FIXTURE = """ #p ub3lyp/6-31g(d) opt freq
@@ -58,3 +59,17 @@ def test_generated_arkane_4_input_places_tunneling_on_reaction(tmp_path: Path):
     assert "statmech('TS_c')" in text
     assert "tunneling='Eckart'" in reaction_block
     assert "tunneling=" not in kinetics_block
+
+
+def test_parse_forward_rate_table(tmp_path: Path):
+    output = tmp_path / "output.py"
+    output.write_text("""# Temp. k (TST) Tunneling k (TST+T) Units
+# ===== === === ===
+# 300 K 1.00e+02 1.5 1.50e+02 s^-1
+# 500 K 2.00e+03 1.2 2.40e+03 s^-1
+# ===== === === ===
+# 300 K 9.0e+09 8.0e+09 7.0e+09 s^-1
+""")
+    points = parse_rate_table(output)
+    assert [point.temperature for point in points] == [300, 500]
+    assert points[0].corrected == 150
