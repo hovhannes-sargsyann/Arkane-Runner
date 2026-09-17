@@ -3,6 +3,8 @@ from pathlib import Path
 from arkane_runner.gaussian import detect_role, infer_bonds, Atom, parse_gaussian
 from arkane_runner.project import Entry, Settings, docker_command, generate_project, validate
 from arkane_runner.rate_plot import parse_rate_table
+from arkane_runner.excel_export import export_rate_workbook
+from zipfile import ZipFile
 
 
 FIXTURE = """ #p ub3lyp/6-31g(d) opt freq
@@ -73,3 +75,20 @@ def test_parse_forward_rate_table(tmp_path: Path):
     points = parse_rate_table(output)
     assert [point.temperature for point in points] == [300, 500]
     assert points[0].corrected == 150
+
+
+def test_excel_export_contains_data_and_chart(tmp_path: Path):
+    output = tmp_path / "output.py"
+    output.write_text("""# Temp. k (TST) Tunneling k (TST+T) Units
+# ===== === === ===
+# 300 K 1.00e+02 1.5 1.50e+02 s^-1
+# 500 K 2.00e+03 1.2 2.40e+03 s^-1
+# ===== === === ===
+""")
+    workbook = export_rate_workbook(output, tmp_path / "rates.xlsx")
+    with ZipFile(workbook) as archive:
+        assert "xl/charts/chart1.xml" in archive.namelist()
+        sheet = archive.read("xl/worksheets/sheet1.xml").decode()
+        chart = archive.read("xl/charts/chart1.xml").decode()
+    assert "Temperature (K)" in sheet and "150" in sheet
+    assert "Forward rate constants" in chart and "$D$6:$D$7" in chart

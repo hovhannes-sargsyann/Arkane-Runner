@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox,QApplication,QCheckBox,QComboBox
 from .gaussian import GaussianParseError, detect_role, parse_gaussian
 from .project import Entry, Settings, docker_command, generate_project, validate
 from .rate_plot import RatePlotDialog
+from .excel_export import export_rate_workbook
 
 DARK_THEME="""
 QWidget{background:#0b1220;color:#e5e7eb;font-size:13px} QMainWindow{background:#080e19} QLabel{background:transparent;color:#dbe4f0}
@@ -65,7 +66,7 @@ class MainWindow(QMainWindow):
         rc,r=card(); h=QLabel("STEP 3  ·  RUN & RESULTS"); h.setObjectName("step"); r.addWidget(h); self.status=QLabel("Ready when your files and roles are complete."); self.status.setWordWrap(True); r.addWidget(self.status); self.progress=QProgressBar(); self.progress.setRange(0,100); r.addWidget(self.progress)
         br=QHBoxLayout(); self.run_button=QPushButton("Run Arkane"); self.run_button.setObjectName("primary"); self.run_button.clicked.connect(self.run_arkane); self.cancel_button=QPushButton("Cancel run"); self.cancel_button.setObjectName("danger"); self.cancel_button.clicked.connect(self.process.kill); self.cancel_button.hide(); gen=QPushButton("Generate only"); gen.clicked.connect(self.generate); br.addWidget(self.run_button); br.addWidget(gen); br.addWidget(self.cancel_button); br.addStretch(); r.addLayout(br)
         self.console=QTextEdit(); self.console.setReadOnly(True); self.console.setMinimumHeight(120); self.console.setPlaceholderText("Validation and Arkane output appear here."); r.addWidget(self.console,1); results=QGroupBox("Results"); rl=QHBoxLayout(results); self.result_buttons={}
-        for label,name in (("Output","output.py"),("Rate graph",":rate"),("Arkane log","arkane.log"),("Chemkin","chem.inp"),("Plots","plots"),("Project folder",".")):
+        for label,name in (("Output","output.py"),("Rate graph",":rate"),("Excel graph",":excel"),("Arkane log","arkane.log"),("Chemkin","chem.inp"),("Plots","plots"),("Project folder",".")):
             b=QPushButton(label); b.setObjectName("result"); b.clicked.connect(lambda _=False,n=name:self.open_result(n)); rl.addWidget(b); self.result_buttons[name]=b
         r.addWidget(results); middle.addWidget(sc); middle.addWidget(rc); middle.setStretchFactor(1,1); page.addWidget(middle,2)
     def _advanced(self,box,checked):
@@ -179,7 +180,7 @@ class MainWindow(QMainWindow):
         for n,b in self.result_buttons.items():b.setEnabled(n==".")
     def _update_results(self):
         for n,b in getattr(self,"result_buttons",{}).items():
-            file_name="output.py" if n==":rate" else n; path=self.project/file_name if self.project and file_name!="." else self.project
+            file_name="output.py" if n in (":rate",":excel") else n; path=self.project/file_name if self.project and file_name!="." else self.project
             fresh=bool(path and path.exists() and (not self.run_started or path.stat().st_mtime>=self.run_started-1))
             b.setEnabled(bool(self.project and (n=="." or fresh)))
     def log(self,m):self.console.append(m)
@@ -188,6 +189,14 @@ class MainWindow(QMainWindow):
         if n==":rate":
             try:RatePlotDialog(self.project/"output.py",self).exec()
             except (OSError,ValueError) as error:QMessageBox.warning(self,"Rate graph unavailable",str(error))
+            return
+        if n==":excel":
+            target=self.project/"rate-constants.xlsx"
+            try:
+                export_rate_workbook(self.project/"output.py",target)
+                self._status("Excel workbook created with the rate table and graph.",success=True);self.log(f"Created {target.name} with an editable Excel chart.")
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+            except (OSError,ValueError) as error:QMessageBox.warning(self,"Excel export unavailable",str(error))
             return
         p=self.project if n=="." else self.project/n
         if not p.exists():QMessageBox.information(self,"Not available",f"{n} has not been created yet.");return

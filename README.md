@@ -18,6 +18,7 @@ The desktop interface uses a high-contrast dark theme designed for long-running 
 - Runs Docker without a shell on the host and streams combined stdout/stderr live.
 - Opens common Arkane outputs directly from the application.
 - Opens an interactive rate-constant graph beside the Output button, comparing classical TST with tunneling-corrected rates on a logarithmic scale; graphs can be saved as PNG.
+- Exports the same data to `rate-constants.xlsx`, including an editable native Excel graph and columns for temperature, classical TST rate, tunneling factor, and corrected rate.
 
 ## Install and run
 
