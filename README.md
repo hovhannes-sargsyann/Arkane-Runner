@@ -2,7 +2,7 @@
 
 Arkane Runner is a PySide6 desktop MVP for turning Gaussian output files into an Arkane reaction project and running Arkane 4.0.0 in Docker. It scans or accepts dropped `.log`/`.LOG` files, detects `Reag*`, `Prod*`, and `TS*` names, and permits manual role changes. Arkane species labels are derived automatically from filenames.
 
-The desktop interface uses a high-contrast dark theme designed for long-running scientific workflows.
+The desktop interface uses a high-contrast dark theme designed for long-running scientific workflows. Program tabs separate the Arkane, MESS, KiSThelP, and ChemRate workflows so their different input requirements are not mixed together.
 
 ## What it does
 
@@ -19,6 +19,27 @@ The desktop interface uses a high-contrast dark theme designed for long-running 
 - Opens common Arkane outputs directly from the application.
 - Opens an interactive rate-constant graph beside the Output button, comparing classical TST with tunneling-corrected rates on a logarithmic scale; graphs can be saved as PNG.
 - Exports the same data to `rate-constants.xlsx`, including an editable native Excel graph and columns for temperature, classical TST rate, tunneling factor, and corrected rate.
+- Runs prepared MESS inputs in an isolated `arkane-runner/mess:latest` Docker image with live output and cancellation.
+- Launches an official KiSThelP JAR using a private bundled Java runtime when those optional tools are installed.
+- Explains ChemRate's Windows-only status instead of attempting unreliable execution on Apple Silicon.
+
+## Optional kinetics programs
+
+The **MESS** tab expects a complete `.inp`/`.mess` file. Build its isolated image with:
+
+```bash
+docker build --platform linux/amd64 -t arkane-runner/mess:latest tools/mess
+```
+
+On macOS, both MESS and KiSThelP can be installed from their official sources with:
+
+```bash
+bash tools/install_optional_tools.sh
+```
+
+The **KiSThelP** tab looks for `tools/kisthelp/kisthelp2025_10_Jan.jar` and a private Java runtime at `tools/java/Contents/Home/bin/java`. External binaries are intentionally excluded from Git; obtain KiSThelP from its official University of Reims download page and Java from Eclipse Adoptium. You may also choose another trusted JAR in the tab.
+
+ChemRate is retained as a documented workflow tab but must be run on Windows or in a Windows virtual machine.
 
 ## Install and run
 

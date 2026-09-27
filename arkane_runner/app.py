@@ -4,7 +4,7 @@ import json, platform, shutil, subprocess, sys, time
 from pathlib import Path
 from PySide6.QtCore import QProcess, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap, QTextCursor
-from PySide6.QtWidgets import (QAbstractSpinBox,QApplication,QCheckBox,QComboBox,QDoubleSpinBox,QFileDialog,QFormLayout,QFrame,QGroupBox,QHBoxLayout,QHeaderView,QInputDialog,QLabel,QLineEdit,QMainWindow,QMessageBox,QProgressBar,QPushButton,QSpinBox,QSplitter,QTableWidget,QTableWidgetItem,QTextEdit,QVBoxLayout,QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox,QApplication,QCheckBox,QComboBox,QDoubleSpinBox,QFileDialog,QFormLayout,QFrame,QGroupBox,QHBoxLayout,QHeaderView,QInputDialog,QLabel,QLineEdit,QMainWindow,QMessageBox,QProgressBar,QPushButton,QSpinBox,QSplitter,QTabWidget,QTableWidget,QTableWidgetItem,QTextEdit,QVBoxLayout,QWidget)
 from .gaussian import GaussianParseError, detect_role, parse_gaussian
 from .project import Entry, Settings, docker_command, generate_project, validate
 from .rate_plot import RatePlotDialog
@@ -47,12 +47,15 @@ class DropTable(QTableWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle("Arkane Runner"); self.resize(1180,820); self.setAcceptDrops(True); self.project=None; self.entries=[]; self.run_started=0.; self.process_output=""
-        self.process=QProcess(self); self.process.setProcessChannelMode(QProcess.MergedChannels); self.process.readyReadStandardOutput.connect(self._read_process); self.process.finished.connect(self._process_finished); self._build_ui(); self._update_results()
+        self.process=QProcess(self); self.process.setProcessChannelMode(QProcess.MergedChannels); self.process.readyReadStandardOutput.connect(self._read_process); self.process.finished.connect(self._process_finished)
+        self.mess_process=QProcess(self); self.mess_process.setProcessChannelMode(QProcess.MergedChannels); self.mess_process.readyReadStandardOutput.connect(self._read_mess); self.mess_process.finished.connect(self._mess_finished)
+        self._build_ui(); self._update_results()
     def _build_ui(self):
-        c=QWidget(); self.setCentralWidget(c); page=QVBoxLayout(c); page.setContentsMargins(18,16,18,16); page.setSpacing(12)
+        c=QWidget(); self.setCentralWidget(c); root=QVBoxLayout(c); root.setContentsMargins(18,16,18,16); root.setSpacing(12)
         head=QHBoxLayout(); icon=QLabel(); ip=Path(__file__).resolve().parent.parent/"assets"/"arkane-runner-icon.png"
         if ip.exists(): icon.setPixmap(QPixmap(str(ip)).scaled(54,54,Qt.KeepAspectRatio,Qt.SmoothTransformation))
-        titles=QVBoxLayout(); title=QLabel("Arkane Runner"); title.setObjectName("title"); sub=QLabel("Gaussian → Arkane 4.0 kinetics workspace"); sub.setObjectName("subtitle"); titles.addWidget(title); titles.addWidget(sub); head.addWidget(icon); head.addLayout(titles); head.addStretch(); page.addLayout(head)
+        titles=QVBoxLayout(); title=QLabel("Kinetics Runner"); title.setObjectName("title"); sub=QLabel("Arkane, MESS, KiSThelP and ChemRate workspace"); sub.setObjectName("subtitle"); titles.addWidget(title); titles.addWidget(sub); head.addWidget(icon); head.addLayout(titles); head.addStretch(); root.addLayout(head)
+        self.tabs=QTabWidget(); root.addWidget(self.tabs,1); arkane_page=QWidget(); page=QVBoxLayout(arkane_page); page.setContentsMargins(4,8,4,4); page.setSpacing(12); self.tabs.addTab(arkane_page,"Arkane")
         pc,p=card(); st=QLabel("STEP 1  ·  PROJECT & GAUSSIAN FILES"); st.setObjectName("step"); p.addWidget(st); row=QHBoxLayout()
         choose=QPushButton("Choose project…"); choose.clicked.connect(self.choose_project); scan=QPushButton("Scan folder"); scan.clicked.connect(self.scan_project); add=QPushButton("Add .log files…"); add.clicked.connect(self.add_dialog); self.folder_label=QLabel("No project selected — choose a folder or drop Gaussian logs below"); self.folder_label.setObjectName("subtitle")
         for w in (choose,scan,add): row.addWidget(w)
@@ -69,6 +72,72 @@ class MainWindow(QMainWindow):
         for label,name in (("Output","output.py"),("Rate graph",":rate"),("Excel graph",":excel"),("Arkane log","arkane.log"),("Chemkin","chem.inp"),("Plots","plots"),("Project folder",".")):
             b=QPushButton(label); b.setObjectName("result"); b.clicked.connect(lambda _=False,n=name:self.open_result(n)); rl.addWidget(b); self.result_buttons[name]=b
         r.addWidget(results); middle.addWidget(sc); middle.addWidget(rc); middle.setStretchFactor(1,1); page.addWidget(middle,2)
+        self._build_mess_tab(); self._build_kisthelp_tab(); self._build_chemrate_tab()
+
+    def _program_header(self,title,description):
+        page=QWidget(); layout=QVBoxLayout(page); layout.setContentsMargins(18,18,18,18); layout.setSpacing(12)
+        heading=QLabel(title); heading.setObjectName("title"); layout.addWidget(heading); info=QLabel(description); info.setWordWrap(True); info.setObjectName("subtitle"); layout.addWidget(info); return page,layout
+
+    def _build_mess_tab(self):
+        page,layout=self._program_header("MESS","Pressure-dependent and multiwell kinetics. Select a prepared MESS input file containing wells, barriers, collision parameters, temperatures and pressures.")
+        try:installed=subprocess.run([self._docker(),"image","inspect","arkane-runner/mess:latest"],capture_output=True,timeout=4).returncode==0
+        except (OSError,subprocess.TimeoutExpired):installed=False
+        status=QLabel("✓ Installed in Docker as arkane-runner/mess:latest" if installed else "Not installed: build tools/mess/Dockerfile to enable MESS."); status.setObjectName("success" if installed else "error"); layout.addWidget(status)
+        box=QGroupBox("MESS input"); form=QFormLayout(box); self.mess_input=QLineEdit(); self.mess_input.setReadOnly(True); choose=QPushButton("Choose .inp file…"); choose.clicked.connect(self.choose_mess_input); row=QHBoxLayout(); row.addWidget(self.mess_input,1); row.addWidget(choose); form.addRow("Input file",row); layout.addWidget(box)
+        actions=QHBoxLayout(); self.mess_run=QPushButton("Run MESS"); self.mess_run.setObjectName("primary"); self.mess_run.clicked.connect(self.run_mess); self.mess_cancel=QPushButton("Cancel"); self.mess_cancel.setObjectName("danger"); self.mess_cancel.clicked.connect(self.mess_process.kill); self.mess_cancel.hide(); self.mess_folder=QPushButton("Open input folder"); self.mess_folder.clicked.connect(self.open_mess_folder); actions.addWidget(self.mess_run); actions.addWidget(self.mess_cancel); actions.addWidget(self.mess_folder); actions.addStretch(); layout.addLayout(actions)
+        self.mess_status=QLabel("Ready — choose a complete MESS input file."); self.mess_status.setObjectName("subtitle"); layout.addWidget(self.mess_status); self.mess_console=QTextEdit(); self.mess_console.setReadOnly(True); self.mess_console.setPlaceholderText("MESS output appears here."); layout.addWidget(self.mess_console,1); self.tabs.addTab(page,"MESS")
+
+    def _build_kisthelp_tab(self):
+        page,layout=self._program_header("KiSThelP","Conventional or variational TST. Reactants and products can come from frequency outputs; the transition state must be converted into a KiSThelP reaction-path .kinp file.")
+        default_jar=self._app_root()/"tools"/"kisthelp"/"kisthelp2025_10_Jan.jar"; bundled_java=self._app_root()/"tools"/"java"/"Contents"/"Home"/"bin"/"java"; installed=default_jar.is_file() and bundled_java.is_file()
+        warning=QLabel("✓ KiSThelP 2025 and a private Java runtime are installed." if installed else "KiSThelP is not installed. Choose a trusted JAR and install Java to enable it."); warning.setObjectName("success" if installed else "error"); warning.setWordWrap(True); layout.addWidget(warning)
+        req=QGroupBox("Required inputs"); rl=QVBoxLayout(req); rl.addWidget(QLabel("• Reactant and product frequency outputs\n• One-point .kinp for conventional TST\n• Multi-point IRC/reaction-path .kinp for CVT\n• A trusted KiSThelP .jar package and Java runtime")); layout.addWidget(req)
+        row=QHBoxLayout(); self.kisthelp_jar=QLineEdit(str(default_jar)); self.kisthelp_jar.setReadOnly(True); pick=QPushButton("Choose another .jar…"); pick.clicked.connect(self.choose_kisthelp); launch=QPushButton("Launch KiSThelP"); launch.setObjectName("primary"); launch.clicked.connect(self.launch_kisthelp); row.addWidget(self.kisthelp_jar,1); row.addWidget(pick); row.addWidget(launch); layout.addLayout(row); layout.addStretch(); self.tabs.addTab(page,"KiSThelP")
+
+    def _build_chemrate_tab(self):
+        page,layout=self._program_header("ChemRate","Legacy NIST unimolecular-kinetics software. It is a Windows application and cannot execute natively on this Apple Silicon Mac.")
+        warning=QLabel("Windows-only execution — use a Windows computer or virtual machine."); warning.setObjectName("error"); layout.addWidget(warning)
+        req=QGroupBox("What this tab supports"); rl=QVBoxLayout(req); rl.addWidget(QLabel("The app keeps ChemRate visible as an available workflow and explains its required molecular, barrier and collision data. Direct execution is disabled on macOS to avoid an unreliable Wine/emulation setup.")); layout.addWidget(req)
+        open_project=QPushButton("Open current project folder"); open_project.clicked.connect(lambda: self.open_result(".")); layout.addWidget(open_project,0,Qt.AlignLeft); layout.addStretch(); self.tabs.addTab(page,"ChemRate")
+
+    def choose_mess_input(self):
+        path,_=QFileDialog.getOpenFileName(self,"Choose MESS input",str(self.project or Path.home()),"MESS input (*.inp *.mess);;All files (*)")
+        if path:self.mess_input.setText(path);self.mess_status.setText("Input selected. MESS will write results beside this file.")
+
+    def run_mess(self):
+        path=Path(self.mess_input.text())
+        if not path.is_file():QMessageBox.warning(self,"MESS input required","Choose an existing MESS .inp file first.");return
+        if self.mess_process.state()!=QProcess.NotRunning:return
+        docker=self._docker(); check=subprocess.run([docker,"image","inspect","arkane-runner/mess:latest"],capture_output=True)
+        if check.returncode:QMessageBox.critical(self,"MESS is not installed","Build the MESS Docker image from tools/mess/Dockerfile first.");return
+        self.mess_console.clear(); self.mess_console.append(f"Starting MESS with {path.name}…\n"); self.mess_status.setText("Running MESS…"); self.mess_run.setEnabled(False); self.mess_cancel.show(); self.mess_process.setWorkingDirectory(str(path.parent)); self.mess_process.start(docker,["run","--rm","--platform","linux/amd64","-v",f"{path.parent}:/work","arkane-runner/mess:latest",path.name])
+
+    def _read_mess(self):
+        out=bytes(self.mess_process.readAllStandardOutput()).decode(errors="replace")
+        if out:self.mess_console.moveCursor(QTextCursor.End);self.mess_console.insertPlainText(out)
+
+    def _mess_finished(self,code,_):
+        self._read_mess(); self.mess_run.setEnabled(True); self.mess_cancel.hide(); self.mess_status.setText("MESS completed successfully." if code==0 else f"MESS stopped with exit code {code}. Review the output above."); self.mess_status.setObjectName("success" if code==0 else "error"); self.mess_status.style().unpolish(self.mess_status); self.mess_status.style().polish(self.mess_status)
+
+    def open_mess_folder(self):
+        path=Path(self.mess_input.text())
+        if path.is_file():QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+
+    def choose_kisthelp(self):
+        path,_=QFileDialog.getOpenFileName(self,"Choose trusted KiSThelP package",str(Path.home()),"Java archives (*.jar)")
+        if path:self.kisthelp_jar.setText(path)
+
+    def _app_root(self):return Path(__file__).resolve().parent.parent
+    def _java(self):
+        bundled=self._app_root()/"tools"/"java"/"Contents"/"Home"/"bin"/"java"
+        return str(bundled) if bundled.is_file() else shutil.which("java") or "/usr/bin/java"
+
+    def launch_kisthelp(self):
+        jar=Path(self.kisthelp_jar.text())
+        if not jar.is_file():QMessageBox.warning(self,"KiSThelP package required","Choose the official KiSThelP .jar file first.");return
+        java=self._java(); result=subprocess.run([java,"-version"],capture_output=True)
+        if result.returncode:QMessageBox.warning(self,"Java required","Install a Java runtime before launching KiSThelP.");return
+        QProcess.startDetached(java,["-jar",str(jar)])
     def _advanced(self,box,checked):
         for w in box.findChildren(QWidget): w.setVisible(checked)
         box.setFlat(not checked); box.setMaximumHeight(16777215 if checked else 28); box.setStyleSheet("" if checked else "QGroupBox{border:0;margin-top:0;padding-top:0} QGroupBox::title{subcontrol-origin:margin;left:0;padding:0}")

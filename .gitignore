@@ -27,3 +27,5 @@ plots/
 paths/
 gaussian/
 species/
+tools/java/
+tools/kisthelp/*.jar
