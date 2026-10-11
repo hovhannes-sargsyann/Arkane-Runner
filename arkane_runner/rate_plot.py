@@ -31,7 +31,7 @@ class RatePlot(QWidget):
     def __init__(self,points,parent=None):
         super().__init__(parent); self.points=points; self.setMinimumSize(700,430); self.setMouseTracking(True); self.markers=[]
     def paintEvent(self,event):
-        q=QPainter(self); q.setRenderHint(QPainter.Antialiasing); q.fillRect(self.rect(),QColor("#0b1220")); r=QRectF(82,42,self.width()-116,self.height()-108)
+        q=QPainter(self); q.setRenderHint(QPainter.Antialiasing); q.fillRect(self.rect(),QColor("#242424")); r=QRectF(82,42,self.width()-116,self.height()-108)
         temps=[p.temperature for p in self.points]; logs=[math.log10(v) for p in self.points for v in (p.tst,p.corrected)]; xmin,xmax=min(temps),max(temps); ymin,ymax=math.floor(min(logs)),math.ceil(max(logs)); ymax=max(ymax,ymin+1)
         def xy(t,k): return QPointF(r.left()+(t-xmin)/(xmax-xmin)*r.width(),r.bottom()-(math.log10(k)-ymin)/(ymax-ymin)*r.height())
         q.setPen(QPen(QColor("#42526b"),1))
