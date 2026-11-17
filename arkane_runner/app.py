@@ -10,6 +10,8 @@ from .gaussian import GaussianParseError, detect_role, parse_gaussian
 from .project import Entry, Settings, docker_command, generate_project, validate
 from .rate_plot import RatePlotDialog
 from .excel_export import export_rate_workbook
+from .mess_import_dialog import MessImportDialog
+from PySide6.QtWidgets import QDialog
 
 DARK_THEME="""
 QWidget{background:#0b1220;color:#e5e7eb;font-size:13px} QMainWindow{background:#080e19} QLabel{background:transparent;color:#dbe4f0}
@@ -185,7 +187,8 @@ class MessRateGraph(QWidget):
         painter.setPen(QColor("#e5e5e5"))
         if not rows:
             painter.drawText(self.rect(),Qt.AlignCenter,"Run MESS or load an existing rate output to see its graph.");return
-        area=QRectF(90,35,max(1,self.width()-120),max(1,self.height()-115))
+        legend_width=painter.fontMetrics().horizontalAdvance("High-pressure limit")+48
+        area=QRectF(90,35,max(1,self.width()-120-legend_width),max(1,self.height()-90))
         xmin=min(r["temperature"] for r in rows);xmax=max(r["temperature"] for r in rows)
         if xmin==xmax:xmin-=1;xmax+=1
         ymin=math.floor(min(math.log10(r["rate"]) for r in rows));ymax=math.ceil(max(math.log10(r["rate"]) for r in rows))
@@ -205,12 +208,54 @@ class MessRateGraph(QWidget):
             for first,second in zip(points,points[1:]):painter.drawLine(first,second)
             for p in points:painter.drawEllipse(p,3,3)
         labels=["High-pressure limit" if p is None else f"{p:g} bar" for p in pressures]
-        if len(labels)<=6:
-            width=area.width()/len(labels)
-            for i,label in enumerate(labels):
-                painter.setPen(QColor(self.COLORS[i%len(self.COLORS)]));painter.drawText(QRectF(area.left()+i*width,area.bottom()+54,width,25),Qt.AlignCenter,label)
-        else:
-            painter.setPen(QColor("#cccccc"));painter.drawText(QRectF(area.left(),area.bottom()+54,area.width(),25),Qt.AlignCenter,"Choose a pressure above to inspect an individual curve.")
+        legend_x=area.right()+24
+        capacity=max(1,int(area.height()//28))
+        shown=len(labels) if len(labels)<=capacity else max(0,capacity-2)
+        for i,label in enumerate(labels[:shown]):
+            y=area.top()+i*28
+            painter.setPen(QPen(QColor(self.COLORS[i%len(self.COLORS)]),2))
+            painter.drawLine(QPointF(legend_x,y+12),QPointF(legend_x+18,y+12))
+            painter.drawText(QRectF(legend_x+26,y,legend_width-26,25),Qt.AlignLeft|Qt.AlignVCenter,label)
+        if shown<len(labels):
+            painter.setPen(QColor("#cccccc"))
+            painter.drawText(QRectF(legend_x,area.top()+shown*28,legend_width,56),Qt.AlignLeft|Qt.TextWordWrap,
+                             f"+{len(labels)-shown} more. Select a pressure above.")
+
+class MessGraphWindow(QDialog):
+    """Independent, resizable view of the selected run's rate data."""
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("MESS — Rate graph")
+        self.setWindowFlags(self.windowFlags() | Qt.WindowMinMaxButtonsHint)
+        self.resize(1100,740);self.rows=[]
+        layout=QVBoxLayout(self);selectors=QHBoxLayout()
+        self.reaction=QComboBox();self.pressure=QComboBox()
+        selectors.addWidget(QLabel("Reaction"));selectors.addWidget(self.reaction,1)
+        selectors.addWidget(QLabel("Pressure"));selectors.addWidget(self.pressure,1)
+        layout.addLayout(selectors);self.graph=MessRateGraph();layout.addWidget(self.graph,1)
+        close=QPushButton("Close");close.clicked.connect(self.close);layout.addWidget(close,0,Qt.AlignRight)
+        self.reaction.currentTextChanged.connect(self.refresh_pressures)
+        self.pressure.currentIndexChanged.connect(self.draw)
+
+    def set_data(self,rows,reaction="",pressure="all"):
+        self.rows=[dict(row) for row in rows]
+        self.reaction.blockSignals(True);self.reaction.clear()
+        self.reaction.addItems(list(dict.fromkeys(r["reaction"] for r in self.rows)))
+        if reaction:self.reaction.setCurrentText(reaction)
+        self.reaction.blockSignals(False);self.refresh_pressures()
+        index=self.pressure.findData(pressure)
+        if index>=0:self.pressure.setCurrentIndex(index)
+        self.draw()
+
+    def refresh_pressures(self,*_):
+        self.pressure.blockSignals(True);self.pressure.clear();self.pressure.addItem("All pressures","all")
+        values={r["pressure"] for r in self.rows if r["reaction"]==self.reaction.currentText()}
+        for p in sorted(values,key=lambda v:float('inf') if v is None else v):
+            self.pressure.addItem("High-pressure limit" if p is None else f"{p:g} bar",p)
+        self.pressure.blockSignals(False);self.draw()
+
+    def draw(self,*_):
+        self.graph.set_data(self.rows,self.reaction.currentText(),self.pressure.currentData())
 
 class LargeStepper(QWidget):
     def __init__(self,spin):
@@ -221,11 +266,21 @@ class LargeStepper(QWidget):
 
 class DropTable(QTableWidget):
     def __init__(self,owner):
-        super().__init__(0,8); self.owner=owner; self.setAcceptDrops(True); self.setAlternatingRowColors(True); self.setSelectionBehavior(QTableWidget.SelectRows); self.cellClicked.connect(owner.table_cell_clicked)
-        self.setHorizontalHeaderLabels(["","Use","File","Role","Charge / Mult","Frequencies","Model","Bonds"]); self.horizontalHeader().setSectionResizeMode(2,QHeaderView.Stretch); self.horizontalHeader().setSectionResizeMode(6,QHeaderView.Stretch); self.setColumnWidth(0,38); self.setColumnWidth(1,58); self.setColumnWidth(7,100)
+        super().__init__(0,9); self.owner=owner; self.setAcceptDrops(True); self.setAlternatingRowColors(True); self.setSelectionBehavior(QTableWidget.SelectRows); self.cellClicked.connect(owner.table_cell_clicked)
+        self.setHorizontalHeaderLabels(["","Use","File","Role","Charge / Mult","Frequencies","Model","Bonds","Energy file (optional)"]); self.horizontalHeader().setSectionResizeMode(2,QHeaderView.Stretch); self.horizontalHeader().setSectionResizeMode(6,QHeaderView.Stretch); self.setColumnWidth(0,38); self.setColumnWidth(1,58); self.setColumnWidth(7,100); self.setColumnWidth(8,240)
     def dragEnterEvent(self,e):
-        if e.mimeData().hasUrls(): e.acceptProposedAction()
-    def dropEvent(self,e): self.owner.add_paths([Path(u.toLocalFile()) for u in e.mimeData().urls()]); e.acceptProposedAction()
+        if self._drop_paths(e): e.acceptProposedAction()
+        else: e.ignore()
+    def dragMoveEvent(self,e):
+        if self._drop_paths(e): e.acceptProposedAction()
+        else: e.ignore()
+    def _drop_paths(self,e):
+        return [Path(u.toLocalFile()) for u in e.mimeData().urls()
+                if u.isLocalFile() and (Path(u.toLocalFile()).suffix.lower()=='.log' or Path(u.toLocalFile()).is_dir())]
+    def dropEvent(self,e):
+        paths=self._drop_paths(e)
+        if paths: self.owner.add_paths(paths); e.acceptProposedAction()
+        else: e.ignore()
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -247,7 +302,6 @@ class MainWindow(QMainWindow):
         choose=QPushButton("Choose project…"); choose.clicked.connect(self.choose_project); scan=QPushButton("Scan folder"); scan.clicked.connect(self.scan_project); add=QPushButton("Add .log files…"); add.clicked.connect(self.add_dialog); self.folder_label=QLabel("No project selected — choose a folder or drop Gaussian logs below"); self.folder_label.setObjectName("subtitle")
         for w in (choose,scan,add): row.addWidget(w)
         row.addWidget(self.folder_label,1); p.addLayout(row); self.table=DropTable(self); self.table.setMinimumHeight(230); p.addWidget(self.table); page.addWidget(pc,3)
-        drop_hint=QLabel("↓  Drop Gaussian .log / .LOG files here from Finder or the Desktop"); drop_hint.setObjectName("dropzone"); drop_hint.setAlignment(Qt.AlignCenter); p.insertWidget(2,drop_hint)
         middle=QSplitter(); sc,s=card(); sc.setMinimumWidth(410); h=QLabel("STEP 2  ·  CALCULATION SETTINGS"); h.setObjectName("step"); s.addWidget(h); form=QFormLayout()
         self.reaction_name=QLineEdit("reaction1"); self.tunnel=QComboBox(); self.tunnel.addItems(["Wigner","Eckart"]); self.tunnel.currentTextChanged.connect(self._tunneling_help); self.tunnel_help=QLabel(); self.tunnel_help.setWordWrap(True); self.tunnel_help.setObjectName("subtitle")
         self.tmin=QDoubleSpinBox(); self.tmin.setRange(1,10000); self.tmin.setValue(300); self.tmin.setSuffix(" K"); self.tmax=QDoubleSpinBox(); self.tmax.setRange(2,20000); self.tmax.setValue(2000); self.tmax.setSuffix(" K"); self.tcount=QSpinBox(); self.tcount.setRange(2,1000); self.tcount.setValue(50); self.thermo=QCheckBox("Generate NASA thermochemistry"); self.thermo.setChecked(True)
@@ -305,25 +359,28 @@ class MainWindow(QMainWindow):
         heading=QLabel(title); heading.setObjectName("title"); layout.addWidget(heading); info=QLabel(description); info.setWordWrap(True); info.setObjectName("subtitle"); layout.addWidget(info); return page,layout
 
     def _build_mess_tab(self):
-        page,layout=self._program_header("MESS","Pressure-dependent and multiwell kinetics. Select a prepared MESS input file containing wells, barriers, collision parameters, temperatures and pressures.")
+        page=QWidget();layout=QVBoxLayout(page);layout.setContentsMargins(6,4,6,4);layout.setSpacing(4)
+        info=QLabel("Choose a MESS input or Gaussian logs to convert.");info.setWordWrap(True);info.setObjectName("subtitle");layout.addWidget(info)
         try:installed=subprocess.run([self._docker(),"image","inspect","arkane-runner/mess:latest"],capture_output=True,timeout=4).returncode==0
         except (OSError,subprocess.TimeoutExpired):installed=False
         status=QLabel("✓ Installed in Docker as arkane-runner/mess:latest" if installed else "Not installed: build tools/mess/Dockerfile to enable MESS."); status.setObjectName("success" if installed else "error"); layout.addWidget(status)
-        box=QGroupBox("MESS input"); form=QFormLayout(box); self.mess_input=QLineEdit(); self.mess_input.setReadOnly(True); choose=QPushButton("Choose .inp file…"); choose.clicked.connect(self.choose_mess_input); row=QHBoxLayout(); row.addWidget(self.mess_input,1); row.addWidget(choose); form.addRow("Input file",row); box.setMinimumHeight(105); self.mess_input.setMinimumHeight(40); choose.setMinimumHeight(40); layout.addWidget(box)
+        row=QHBoxLayout();self.mess_input=QLineEdit();self.mess_input.setReadOnly(True);choose=QPushButton("Choose files…");choose.clicked.connect(self.choose_mess_input)
+        row.addWidget(QLabel("Input file"));row.addWidget(self.mess_input,1);row.addWidget(choose);layout.addLayout(row)
         self.mess_settings=QGroupBox("Temperature & pressure"); settings=QVBoxLayout(self.mess_settings)
         temperatures=QFormLayout(); self.mess_tmin=QDoubleSpinBox();self.mess_tmin.setRange(1,20000);self.mess_tmin.setValue(300);self.mess_tmin.setSuffix(" K")
         self.mess_tmax=QDoubleSpinBox();self.mess_tmax.setRange(1,20000);self.mess_tmax.setValue(800);self.mess_tmax.setSuffix(" K")
         self.mess_tcount=QSpinBox();self.mess_tcount.setRange(2,200);self.mess_tcount.setValue(3)
         for label,spin in (("Tmin",self.mess_tmin),("Tmax",self.mess_tmax),("Temperature points",self.mess_tcount)):
             control=LargeStepper(spin);control.setMaximumWidth(240);temperatures.addRow(label,control)
-        pressures=QFormLayout();self.mess_pressures=QListWidget();self.mess_pressures.setMaximumHeight(72);self.mess_pressures.setMaximumWidth(320)
+        pressures=QFormLayout();self.mess_pressures=QListWidget();self.mess_pressures.setFixedHeight(58);self.mess_pressures.setMaximumWidth(320)
         self._set_mess_pressures([0.1,1,10]);pressures.addRow("Pressures (bar)",self.mess_pressures)
         pressure_row=QHBoxLayout();self.mess_pressure_value=QDoubleSpinBox();self.mess_pressure_value.setDecimals(6);self.mess_pressure_value.setRange(0.000001,1000000);self.mess_pressure_value.setValue(1);self.mess_pressure_value.setSuffix(" bar");self.mess_pressure_value.setMaximumWidth(180)
         add_pressure=QPushButton("Add");remove_pressure=QPushButton("Remove selected");add_pressure.clicked.connect(self._add_mess_pressure);remove_pressure.clicked.connect(self._remove_mess_pressure)
         pressure_row.addWidget(self.mess_pressure_value,1);pressure_row.addWidget(add_pressure);pressure_row.addWidget(remove_pressure);pressure_row.addStretch();pressures.addRow(pressure_row)
         self.mess_override=QCheckBox("Use these conditions for the next run");self.mess_override.setChecked(True);pressures.addRow(self.mess_override)
         for spin in (self.mess_tmin,self.mess_tmax,self.mess_tcount):spin.valueChanged.connect(lambda _:self.mess_override.setChecked(True))
-        settings.addLayout(temperatures);settings.addSpacing(16);settings.addLayout(pressures);settings.addStretch()
+        settings.setContentsMargins(10,14,10,4);settings.setSpacing(4);temperatures.setSpacing(4);pressures.setSpacing(4)
+        settings.addLayout(temperatures);settings.addLayout(pressures);settings.addStretch()
         actions=QHBoxLayout(); self.mess_run=QPushButton("Run MESS"); self.mess_run.setObjectName("primary"); self.mess_run.clicked.connect(self.run_mess); self.mess_cancel=QPushButton("Cancel"); self.mess_cancel.setObjectName("danger"); self.mess_cancel.clicked.connect(self.mess_process.kill); self.mess_cancel.hide(); self.mess_folder=QPushButton("Open input folder"); self.mess_folder.clicked.connect(self.open_mess_folder); actions.addWidget(self.mess_run); actions.addWidget(self.mess_cancel); actions.addWidget(self.mess_folder); actions.addStretch()
         self.mess_status=QLabel(); self.mess_status.hide(); self.mess_status.setObjectName("subtitle"); layout.addWidget(self.mess_status); self.mess_console=QTextEdit(); self.mess_console.setReadOnly(True); self.mess_console.setPlaceholderText("MESS output appears here.")
         self.mess_views=QTabWidget();self.mess_views.addTab(self.mess_console,"Console")
@@ -334,15 +391,13 @@ class MainWindow(QMainWindow):
         self.mess_views.addTab(graph_page,"Rate graph")
         # Input spans the top; settings and live results share the lower area.
         container=QWidget();outer=QVBoxLayout(container);outer.setContentsMargins(4,4,4,4);outer.setSpacing(8)
-        input_scroll=self._scroll_page(page);input_scroll.setMinimumHeight(100);input_scroll.setMaximumHeight(250)
-        input_scroll.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        page.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Maximum)
         left=QWidget();left_layout=QVBoxLayout(left);left_layout.setContentsMargins(0,0,0,0);left_layout.addWidget(self.mess_settings)
-        settings_scroll=self._scroll_page(left);settings_scroll.setMinimumWidth(0)
+        settings_scroll=self._scroll_page(left);settings_scroll.setMinimumWidth(410)
         self.mess_views.setMinimumHeight(80);self.mess_graph.setMinimumHeight(60)
         self.mess_views.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored)
         lower=QSplitter(Qt.Horizontal);lower.addWidget(settings_scroll);lower.addWidget(self.mess_views);lower.setChildrenCollapsible(False);lower.setStretchFactor(1,1);lower.setSizes([410,710])
-        split=QSplitter(Qt.Vertical);split.addWidget(input_scroll);split.addWidget(lower);split.setChildrenCollapsible(False);split.setStretchFactor(1,1);split.setSizes([210,440])
-        outer.addWidget(split,1);outer.addLayout(actions);self.tabs.addTab(container,"MESS")
+        outer.addWidget(page);outer.addWidget(lower,1);outer.addLayout(actions);self.tabs.addTab(container,"MESS")
         self.mess_reaction.currentTextChanged.connect(self._draw_mess_graph);self.mess_plot_pressure.currentIndexChanged.connect(self._draw_mess_graph)
         self.mess_choose=choose
         results=QGroupBox("Results"); result_layout=QHBoxLayout(results)
@@ -367,8 +422,32 @@ class MainWindow(QMainWindow):
         req=QGroupBox("What this tab supports"); rl=QVBoxLayout(req); rl.addWidget(QLabel("The app keeps ChemRate visible as an available workflow and explains its required molecular, barrier and collision data. Direct execution is disabled on macOS to avoid an unreliable Wine/emulation setup.")); layout.addWidget(req)
         open_project=QPushButton("Open current project folder"); open_project.clicked.connect(lambda: self.open_result(".")); layout.addWidget(open_project,0,Qt.AlignLeft); layout.addStretch(); self.tabs.addTab(self._scroll_page(page),"ChemRate")
 
+    def import_mess_gaussian(self,paths=()):
+        if self.mess_process.state()!=QProcess.NotRunning:
+            QMessageBox.information(self,"MESS is running","Wait for this run to finish or cancel it first.");return
+        low,high,count=self.mess_tmin.value(),self.mess_tmax.value(),self.mess_tcount.value()
+        pressures=self._mess_pressure_values()
+        if high<=low or not pressures:
+            QMessageBox.warning(self,"Invalid conditions","Set Tmax greater than Tmin and add at least one pressure.");return
+        dialog=MessImportDialog(self,[low+(high-low)*i/(count-1) for i in range(count)],pressures)
+        dialog.add_paths(paths)
+        if dialog.exec() and dialog.output_path:
+            path=dialog.output_path
+            self.mess_input.setText(str(path));self.mess_run_input=None;self.mess_output_before={};self.mess_active_input=None
+            self.mess_rates=[];self.mess_rates_signature=None;self._set_mess_graph_data([])
+            self.mess_override.setChecked(False);self._load_mess_conditions(path);self._update_mess_results()
+            self.mess_status.show();self.mess_status.setText("Gaussian model generated. Starting MESS…")
+            self.run_mess()
+
     def choose_mess_input(self):
-        path,_=QFileDialog.getOpenFileName(self,"Choose MESS input",str(self.project or Path.home()),"MESS input (*.inp *.mess);;All files (*)")
+        paths,_=QFileDialog.getOpenFileNames(self,"Choose MESS input or Gaussian logs",str(self.project or Path.home()),"MESS or Gaussian files (*.inp *.mess *.log *.LOG *.out *.OUT);;Gaussian logs (*.log *.LOG *.out *.OUT);;MESS input (*.inp *.mess)")
+        if not paths:return
+        suffixes={Path(p).suffix.lower() for p in paths}
+        if suffixes <= {'.log','.out'}:
+            self.import_mess_gaussian(paths);return
+        if len(paths)!=1 or not suffixes <= {'.inp','.mess'}:
+            QMessageBox.warning(self,"Choose one input type","Select Gaussian logs together, or one prepared MESS .inp/.mess file. Do not mix them.");return
+        path=paths[0]
         if path:
             self.mess_input.setText(path); self.mess_run_input=None; self.mess_output_before={};self.mess_active_input=None;self.mess_rates=[];self.mess_rates_signature=None
             self._load_mess_conditions(Path(path));self._set_mess_graph_data([])
@@ -432,7 +511,12 @@ class MainWindow(QMainWindow):
     def open_mess_result(self,key):
         if key=="graph":
             self._update_mess_results()
-            if self.mess_rates:self.mess_views.setCurrentIndex(1)
+            if not self.mess_rates:
+                QMessageBox.information(self,"MESS graph unavailable","No readable rate results are available for this run yet.");return
+            if not hasattr(self,"mess_graph_window"):
+                self.mess_graph_window=MessGraphWindow(self)
+            self.mess_graph_window.set_data(self.mess_rates,self.mess_reaction.currentText(),self.mess_plot_pressure.currentData())
+            self.mess_graph_window.showMaximized();self.mess_graph_window.raise_();self.mess_graph_window.activateWindow()
             return
         if key=="excel":
             self._update_mess_results()
@@ -583,7 +667,21 @@ class MainWindow(QMainWindow):
         if not self.project:return self.choose_project()
         paths=sorted(p for p in self.project.iterdir() if p.is_file() and p.suffix.lower()==".log" and p.name.lower() not in ("arkane.log","arkane-runner-docker.log")); g=self.project/"gaussian"
         if not paths and g.exists():paths=sorted(p for p in g.iterdir() if p.is_file() and p.suffix.lower()==".log")
-        self.add_paths(paths)
+        try:
+            mapping=json.loads((self.project/".arkane-runner.json").read_text()).get("energy_files",{})
+        except (OSError,ValueError):mapping={}
+        self.add_paths([p for p in paths if p.name not in mapping.values()])
+        for entry in self.entries:
+            if entry.data.path.name in mapping:
+                path=g/mapping[entry.data.path.name]
+                try:
+                    energy=parse_gaussian(path)
+                    from .project import energy_pair_errors
+                    errors=energy_pair_errors(entry.data,energy)
+                    if errors:raise ValueError("\n".join(errors))
+                    entry.energy_data=energy
+                except (OSError,ValueError) as exc:self.log(f"Could not restore energy file: {exc}")
+        self.refresh_table()
     def add_dialog(self):
         fs,_=QFileDialog.getOpenFileNames(self,"Choose Gaussian outputs",str(self.project or Path.home()),"Gaussian logs (*.log *.LOG)"); self.add_paths([Path(x) for x in fs])
     def dragEnterEvent(self,event):
@@ -617,6 +715,25 @@ class MainWindow(QMainWindow):
             use=locked_item("✓" if e.enabled else ""); use.setTextAlignment(Qt.AlignCenter); use.setToolTip("Click anywhere in this cell to include or exclude this molecule"); self.table.setItem(row,1,use); file_item=locked_item(e.data.path.name); file_item.setToolTip("Gaussian terminated normally" if e.data.normal_termination else "Warning: normal Gaussian termination was not found"); self.table.setItem(row,2,file_item)
             role=QComboBox(); role.addItems(["Unassigned","Reactant","Product","TS"]); role.setCurrentText(e.role); self._role_color(role,e.role); role.currentTextChanged.connect(lambda v,r=row,c=role:(self._set_role(r,v),self._role_color(c,v))); self.table.setCellWidget(row,3,role)
             self.table.setItem(row,4,locked_item(f"{e.data.charge} / {e.data.multiplicity}")); self.table.setItem(row,5,locked_item(f"{len(e.data.frequencies)} · {len(e.data.imaginary_frequencies)} imag")); self.table.setItem(row,6,locked_item(e.data.model_chemistry or "Unknown")); b=QPushButton(f"Edit… ({len(e.data.bonds)})"); b.clicked.connect(lambda _=False,r=row:self.edit_bonds(r)); self.table.setCellWidget(row,7,b)
+            holder=QWidget(); layout=QHBoxLayout(holder); layout.setContentsMargins(2,2,2,2)
+            choose=QPushButton(e.energy_data.path.name if e.energy_data else "Choose energy log…")
+            choose.setToolTip(f"Energy: {e.energy_data.model_chemistry}\n{e.energy_data.path}" if e.energy_data else "Optional single-point energy log, e.g. CCSD(T). Geometry and frequencies remain from the molecule file.")
+            choose.clicked.connect(lambda _=False,r=row:self.choose_energy_file(r)); layout.addWidget(choose)
+            if e.energy_data:
+                clear=QPushButton("×"); clear.setFixedWidth(25); clear.setToolTip("Use energy from the original molecule log"); clear.clicked.connect(lambda _=False,r=row:self.clear_energy_file(r)); layout.addWidget(clear)
+            self.table.setCellWidget(row,8,holder)
+    def choose_energy_file(self,row):
+        path,_=QFileDialog.getOpenFileName(self,"Choose single-point energy log",str(self.entries[row].data.path.parent),"Gaussian logs (*.log *.LOG)")
+        if not path:return
+        try:
+            from .project import energy_pair_errors
+            energy=parse_gaussian(Path(path)); errors=energy_pair_errors(self.entries[row].data,energy)
+            if errors:raise ValueError("\n".join(errors))
+            self.entries[row].energy_data=energy; self.refresh_table()
+            self.log(f"{self.entries[row].label}: energy from {energy.path.name} ({energy.model_chemistry}); geometry and frequencies unchanged.")
+        except (OSError,ValueError) as exc:QMessageBox.warning(self,"Cannot use energy file",str(exc))
+    def clear_energy_file(self,row):
+        self.entries[row].energy_data=None; self.refresh_table()
     def table_cell_clicked(self,row,column):
         if column!=1:return
         self.entries[row].enabled=not self.entries[row].enabled; self.table.item(row,1).setText("✓" if self.entries[row].enabled else ""); self._status(f"{self.entries[row].label} will {'be used' if self.entries[row].enabled else 'not be used'} in the calculation.")

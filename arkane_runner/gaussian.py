@@ -41,6 +41,7 @@ class GaussianData:
     model_chemistry: str = ""
     bonds: dict[str, int] = field(default_factory=dict)
     normal_termination: bool = False
+    electronic_energy: float | None = None
 
     @property
     def imaginary_frequencies(self) -> list[float]:
@@ -116,10 +117,11 @@ def infer_bonds(atoms: list[Atom], scale: float = 1.18) -> dict[str, int]:
     return result
 
 
-def parse_gaussian(path: str | Path) -> GaussianData:
+def parse_gaussian(path: str | Path, *, text: str | None = None) -> GaussianData:
     path = Path(path)
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        if text is None:
+            text = path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         raise GaussianParseError(f"Cannot read {path.name}: {exc}") from exc
     charge_matches = re.findall(r"Charge\s*=\s*(-?\d+)\s+Multiplicity\s*=\s*(\d+)", text)
@@ -137,6 +139,14 @@ def parse_gaussian(path: str | Path) -> GaussianData:
     model_match = re.search(r"(?i)(?:r|u|ro)?([A-Z][A-Z0-9+()\-]*)\s*/\s*([A-Z0-9+()*,\-]+)", route)
     model = f"{model_match.group(1)}/{model_match.group(2)}" if model_match else route
     data = GaussianData(path, charge, multiplicity, atoms, frequencies, model,
-                        normal_termination="Normal termination of Gaussian" in text)
+                        normal_termination=text.rfind("Normal termination of Gaussian") > text.rfind("Error termination"))
     data.bonds = infer_bonds(atoms)
+    # A correlated calculation also prints a reference SCF energy. Never use
+    # that reference as the CCSD(T) result.
+    if 'ccsd(t)' in model.lower():
+        values = re.findall(r'^\s*CCSD\(T\)\s*=\s*([-+\d.DEde]+)', text, re.M)
+    else:
+        values = re.findall(r'SCF Done:.*?=\s*([-+\d.DEde]+)', text)
+    if values:
+        data.electronic_energy = float(values[-1].replace('D', 'E').replace('d', 'e'))
     return data
