@@ -68,6 +68,8 @@ class ComparisonDialog(QDialog):
         self.texts, self.paths, self.graph_layouts = [], [], []
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
+        selectors = QHBoxLayout()
+        layout.addLayout(selectors)
         outputs = QSplitter(Qt.Horizontal)
         graphs = QSplitter(Qt.Horizontal)
         for index in range(2):
@@ -79,13 +81,16 @@ class ComparisonDialog(QDialog):
             label.setWordWrap(True)
             text = QPlainTextEdit()
             text.setReadOnly(True)
-            column.addWidget(choose)
-            column.addWidget(label)
+            selector = QVBoxLayout()
+            selector.addWidget(choose)
+            selector.addWidget(label)
+            selectors.addLayout(selector)
             column.addWidget(text, 1)
             outputs.addWidget(panel)
             graph_panel = QWidget()
             graph_layout = QVBoxLayout(graph_panel)
             graph_layout.addWidget(QLabel(f'Calculation {"A" if index == 0 else "B"}'))
+            graph_layout.addWidget(QLabel('Choose an Arkane output.py using the button above to open its graph.'))
             graphs.addWidget(graph_panel)
             self.texts.append(text)
             self.paths.append(label)
@@ -116,6 +121,7 @@ class ComparisonDialog(QDialog):
         self.legend = QLabel('A — turquoise    B — pink')
         overlay_layout.addWidget(self.legend)
         self.tabs.addTab(overlay_page, 'Overlay graphs')
+        self.tabs.setCurrentIndex(1)
         layout.addWidget(self.tabs)
         self.status = QLabel('Choose output.py from each calculation. Graphs use the forward rate table.')
         self.status.setWordWrap(True)
@@ -124,7 +130,9 @@ class ComparisonDialog(QDialog):
             self.load(0, Path(output))
 
     def choose(self, index):
-        path, _ = QFileDialog.getOpenFileName(self, 'Choose Arkane output', '', 'Arkane output (*.py);;All files (*)')
+        current = self.results[index]
+        folder = str(current[0].parent) if current else str(Path.home())
+        path, _ = QFileDialog.getOpenFileName(self, 'Choose output.py from a completed Arkane calculation', folder, 'Arkane output (output.py *.py);;All files (*)')
         if path:
             self.load(index, Path(path))
 
@@ -135,7 +143,9 @@ class ComparisonDialog(QDialog):
             QMessageBox.warning(self, 'Cannot open output', str(error))
             return
         self.texts[index].setPlainText(text)
+        name = f'Calculation {"A" if index == 0 else "B"} — {path.parent.name}/{path.name}'
         self.paths[index].setText(str(path.resolve()))
+        self.graph_layouts[index].itemAt(0).widget().setText(name)
         graph_layout = self.graph_layouts[index]
         while graph_layout.count() > 1:
             graph_layout.takeAt(1).widget().deleteLater()
@@ -169,6 +179,8 @@ class ComparisonDialog(QDialog):
                     if self.visibility[index].isChecked():
                         color = ('#6fffe9', '#ff88d1')[index]
                         self.overlay.series.append((path.name, [(p.temperature, getattr(p, attribute)) for p in points], color))
+        names = [f'{chr(65+i)} — {result[0].parent.name}/{result[0].name}' if result else f'{chr(65+i)} — choose output above' for i, result in enumerate(self.results)]
+        self.legend.setText(f'{names[0]} (turquoise)     {names[1]} (pink)')
         self.overlay.update()
 
     def save_png(self):
