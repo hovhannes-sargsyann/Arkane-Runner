@@ -48,6 +48,16 @@ class OverlayPlot(QWidget):
             painter.drawText(QRectF(0, y - 11, 80, 22), Qt.AlignRight, f'10^{bottom + fraction * (top-bottom):.1f}')
         painter.drawText(QRectF(rect.left(), self.height()-32, rect.width(), 22), Qt.AlignCenter, 'Temperature (K)')
         painter.drawText(QRectF(rect.left(), 8, rect.width(), 24), Qt.AlignLeft, f'Rate constant ({self.units}, log scale)')
+        curve_paths = []
+        for _, points, _ in self.series:
+            curve = QPainterPath()
+            for index, (temperature, rate) in enumerate(points):
+                position = QPointF(rect.left() + (temperature-low)/(high-low)*rect.width(), rect.bottom() - (math.log10(rate)-bottom)/(top-bottom)*rect.height())
+                if index == 0:
+                    curve.moveTo(position)
+                else:
+                    curve.lineTo(position)
+            curve_paths.append(curve)
         label_rects = []
         for series_index, (name, points, color) in enumerate(self.series):
             path = QPainterPath()
@@ -69,14 +79,22 @@ class OverlayPlot(QWidget):
             metrics = painter.fontMetrics()
             text = metrics.elidedText(name, Qt.ElideMiddle, int(rect.width() * 0.48))
             width = metrics.horizontalAdvance(text) + 16
-            label = QRectF(min(anchor.x() + 8, rect.right() - width), max(rect.top(), anchor.y() - 30), width, 25)
-            if any(label.intersects(previous) for previous in label_rects):
-                label.moveTop(min(rect.bottom() - label.height(), label.bottom() + 8))
+            left = min(anchor.x() + 12, rect.right() - width)
+            label = None
+            offsets = [-42, 18] + [offset for step in range(2, 30) for offset in (-30 * step, 30 * step)]
+            for offset in offsets:
+                candidate = QRectF(left, anchor.y() + offset, width, 25)
+                clearance = candidate.adjusted(-7, -7, 7, 7)
+                if (rect.contains(candidate)
+                        and not any(curve.intersects(clearance) for curve in curve_paths)
+                        and not any(clearance.intersects(previous) for previous in label_rects)):
+                    label = candidate
+                    break
+            if label is None:
+                # Keep crowded plots readable using the colored legend below.
+                continue
             label_rects.append(label)
-            painter.fillRect(label, QColor('#242424'))
             painter.setPen(QColor(color))
-            painter.drawLine(anchor, label.center())
-            painter.fillRect(label, QColor('#242424'))
             painter.drawText(label, Qt.AlignCenter, text)
 
 
@@ -223,8 +241,8 @@ class ComparisonDialog(QDialog):
                     if self.visibility[index].isChecked():
                         color = ('#6fffe9', '#ff88d1')[index]
                         self.overlay.series.append((f'{chr(65 + index)} — {path.parent.name}/{path.name}', [(p.temperature, getattr(p, attribute)) for p in points], color))
-        names = [f'{chr(65+i)} — {result[0].parent.name}/{result[0].name}' if result else f'{chr(65+i)} — choose output above' for i, result in enumerate(self.results)]
-        self.legend.setText(f'<span style="color:#6fffe9">● {escape(names[0])}</span> &nbsp;&nbsp;&nbsp; <span style="color:#ff88d1">● {escape(names[1])}</span>')
+        names = [f'{chr(65+i)} — {result[0].resolve()}' if result else f'{chr(65+i)} — choose output above' for i, result in enumerate(self.results)]
+        self.legend.setText(f'<span style="color:#6fffe9">● {escape(names[0])}</span><br><span style="color:#ff88d1">● {escape(names[1])}</span>')
         self.overlay.update()
 
     def save_png(self):
