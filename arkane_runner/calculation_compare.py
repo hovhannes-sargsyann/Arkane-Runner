@@ -1,4 +1,5 @@
 """Side-by-side Arkane outputs and shared-axis rate comparisons."""
+from html import escape
 import math
 import re
 from pathlib import Path
@@ -47,7 +48,8 @@ class OverlayPlot(QWidget):
             painter.drawText(QRectF(0, y - 11, 80, 22), Qt.AlignRight, f'10^{bottom + fraction * (top-bottom):.1f}')
         painter.drawText(QRectF(rect.left(), self.height()-32, rect.width(), 22), Qt.AlignCenter, 'Temperature (K)')
         painter.drawText(QRectF(rect.left(), 8, rect.width(), 24), Qt.AlignLeft, f'Rate constant ({self.units}, log scale)')
-        for name, points, color in self.series:
+        label_rects = []
+        for series_index, (name, points, color) in enumerate(self.series):
             path = QPainterPath()
             for index, (temperature, rate) in enumerate(points):
                 position = QPointF(rect.left() + (temperature-low)/(high-low)*rect.width(), rect.bottom() - (math.log10(rate)-bottom)/(top-bottom)*rect.height())
@@ -57,6 +59,25 @@ class OverlayPlot(QWidget):
                     path.lineTo(position)
             painter.setPen(QPen(QColor(color), 2.5))
             painter.drawPath(path)
+            # Anchor each label to a point on its own curve.
+            temperature, rate = points[len(points) // (3 if series_index == 0 else 2)]
+            anchor = QPointF(rect.left() + (temperature-low)/(high-low)*rect.width(), rect.bottom() - (math.log10(rate)-bottom)/(top-bottom)*rect.height())
+            font = painter.font()
+            font.setPointSize(11)
+            font.setBold(True)
+            painter.setFont(font)
+            metrics = painter.fontMetrics()
+            text = metrics.elidedText(name, Qt.ElideMiddle, int(rect.width() * 0.48))
+            width = metrics.horizontalAdvance(text) + 16
+            label = QRectF(min(anchor.x() + 8, rect.right() - width), max(rect.top(), anchor.y() - 30), width, 25)
+            if any(label.intersects(previous) for previous in label_rects):
+                label.moveTop(min(rect.bottom() - label.height(), label.bottom() + 8))
+            label_rects.append(label)
+            painter.fillRect(label, QColor('#242424'))
+            painter.setPen(QColor(color))
+            painter.drawLine(anchor, label.center())
+            painter.fillRect(label, QColor('#242424'))
+            painter.drawText(label, Qt.AlignCenter, text)
 
 
 class ComparisonDialog(QDialog):
@@ -78,6 +99,7 @@ class ComparisonDialog(QDialog):
             choose = QPushButton(f'Choose output {"A" if index == 0 else "B"}…')
             choose.clicked.connect(lambda checked=False, i=index: self.choose(i))
             label = QLabel('No output selected')
+            label.setStyleSheet('font-size:18px;font-weight:600')
             label.setWordWrap(True)
             text = QPlainTextEdit()
             text.setReadOnly(True)
@@ -104,21 +126,33 @@ class ComparisonDialog(QDialog):
         self.curve.addItems(['TST + tunneling', 'Classical TST'])
         self.curve.currentIndexChanged.connect(self.refresh_overlay)
         controls.addWidget(self.curve)
+        overlay_layout.addLayout(controls)
+        toggles = QHBoxLayout()
+        toggles.addStretch()
         self.visibility = []
         for name in ('A', 'B'):
-            check = QCheckBox(f'Show {name}')
+            color = '#6fffe9' if name == 'A' else '#ff88d1'
+            check = QPushButton(f'Show {name}')
+            check.setCheckable(True)
+            check.setMinimumSize(145, 44)
+            check.setStyleSheet(f'QPushButton{{font-size:16px;font-weight:700;color:{color};border:2px solid {color};border-radius:7px;padding:8px 16px}} QPushButton:checked{{background:{color};color:#242424}}')
+            check.setToolTip('Click to show or hide this calculation’s curve')
             check.setChecked(True)
             check.toggled.connect(self.refresh_overlay)
-            controls.addWidget(check)
+            toggles.addWidget(check)
             self.visibility.append(check)
         controls.addStretch()
         save = QPushButton('Save PNG…')
         save.clicked.connect(self.save_png)
         controls.addWidget(save)
-        overlay_layout.addLayout(controls)
+        toggles.addStretch()
+        overlay_layout.addLayout(toggles)
         self.overlay = OverlayPlot()
         overlay_layout.addWidget(self.overlay, 1)
-        self.legend = QLabel('A — turquoise    B — pink')
+        self.legend = QLabel()
+        self.legend.setAlignment(Qt.AlignCenter)
+        self.legend.setWordWrap(True)
+        self.legend.setStyleSheet('font-size:16px;font-weight:600')
         overlay_layout.addWidget(self.legend)
         self.tabs.addTab(overlay_page, 'Overlay graphs')
         self.tabs.setCurrentIndex(1)
@@ -143,8 +177,9 @@ class ComparisonDialog(QDialog):
             QMessageBox.warning(self, 'Cannot open output', str(error))
             return
         self.texts[index].setPlainText(text)
-        name = f'Calculation {"A" if index == 0 else "B"} — {path.parent.name}/{path.name}'
-        self.paths[index].setText(str(path.resolve()))
+        name = f'Calculation {"A" if index == 0 else "B"} — {path.name}'
+        self.paths[index].setText(f'{chr(65 + index)} — {path.name}')
+        self.paths[index].setToolTip(str(path.resolve()))
         self.graph_layouts[index].itemAt(0).widget().setText(name)
         graph_layout = self.graph_layouts[index]
         while graph_layout.count() > 1:
@@ -178,9 +213,9 @@ class ComparisonDialog(QDialog):
                 for index, (path, points, unit) in enumerate(self.results):
                     if self.visibility[index].isChecked():
                         color = ('#6fffe9', '#ff88d1')[index]
-                        self.overlay.series.append((path.name, [(p.temperature, getattr(p, attribute)) for p in points], color))
-        names = [f'{chr(65+i)} — {result[0].parent.name}/{result[0].name}' if result else f'{chr(65+i)} — choose output above' for i, result in enumerate(self.results)]
-        self.legend.setText(f'{names[0]} (turquoise)     {names[1]} (pink)')
+                        self.overlay.series.append((f'{chr(65 + index)} — {path.name}', [(p.temperature, getattr(p, attribute)) for p in points], color))
+        names = [f'{chr(65+i)} — {result[0].name}' if result else f'{chr(65+i)} — choose output above' for i, result in enumerate(self.results)]
+        self.legend.setText(f'<span style="color:#6fffe9">● {escape(names[0])}</span> &nbsp;&nbsp;&nbsp; <span style="color:#ff88d1">● {escape(names[1])}</span>')
         self.overlay.update()
 
     def save_png(self):
