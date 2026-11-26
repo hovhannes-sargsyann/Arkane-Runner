@@ -28,8 +28,8 @@ def parse_rate_table(path):
     return sorted(points,key=lambda p:p.temperature)
 
 class RatePlot(QWidget):
-    def __init__(self,points,parent=None):
-        super().__init__(parent); self.points=points; self.setMinimumSize(700,430); self.setMouseTracking(True); self.markers=[]
+    def __init__(self,points,parent=None,units="s⁻¹"):
+        super().__init__(parent); self.units=units; self.points=points; self.setMinimumSize(700,430); self.setMouseTracking(True); self.markers=[]
     def paintEvent(self,event):
         q=QPainter(self); q.setRenderHint(QPainter.Antialiasing); q.fillRect(self.rect(),QColor("#242424")); r=QRectF(82,42,self.width()-116,self.height()-108)
         temps=[p.temperature for p in self.points]; logs=[math.log10(v) for p in self.points for v in (p.tst,p.corrected)]; xmin,xmax=min(temps),max(temps); ymin,ymax=math.floor(min(logs)),math.ceil(max(logs)); ymax=max(ymax,ymin+1)
@@ -39,7 +39,7 @@ class RatePlot(QWidget):
             ratio=i/5; x=r.left()+ratio*r.width(); q.drawLine(QPointF(x,r.top()),QPointF(x,r.bottom())); q.setPen(QColor("#cbd5e1")); q.drawText(QRectF(x-35,r.bottom()+7,70,22),Qt.AlignCenter,f"{xmin+ratio*(xmax-xmin):g}"); q.setPen(QPen(QColor("#42526b"),1))
         for i in range(6):
             ratio=i/5; y=r.bottom()-ratio*r.height(); q.drawLine(QPointF(r.left(),y),QPointF(r.right(),y)); q.setPen(QColor("#cbd5e1")); q.drawText(QRectF(4,y-11,68,22),Qt.AlignRight|Qt.AlignVCenter,f"10^{ymin+ratio*(ymax-ymin):.1f}"); q.setPen(QPen(QColor("#42526b"),1))
-        q.setPen(QColor("#e5e7eb")); q.drawText(QRectF(r.left(),self.height()-38,r.width(),22),Qt.AlignCenter,"Temperature (K)"); q.save(); q.translate(20,r.center().y()); q.rotate(-90); q.drawText(QRectF(-r.height()/2,-14,r.height(),22),Qt.AlignCenter,"Rate constant (s⁻¹, log scale)"); q.restore()
+        q.setPen(QColor("#e5e7eb")); q.drawText(QRectF(r.left(),self.height()-38,r.width(),22),Qt.AlignCenter,"Temperature (K)"); q.save(); q.translate(20,r.center().y()); q.rotate(-90); q.drawText(QRectF(-r.height()/2,-14,r.height(),22),Qt.AlignCenter,f"Rate constant ({self.units}, log scale)"); q.restore()
         self.markers=[]
         for attr,color in (("tst","#94a3b8"),("corrected","#6fffe9")):
             path=QPainterPath(); positions=[]

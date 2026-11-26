@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap, QTe
 from PySide6.QtWidgets import (QAbstractSpinBox,QApplication,QCheckBox,QComboBox,QDoubleSpinBox,QFileDialog,QFormLayout,QFrame,QGroupBox,QHBoxLayout,QHeaderView,QInputDialog,QLabel,QLayout,QLineEdit,QListWidget,QListWidgetItem,QMainWindow,QMessageBox,QProgressBar,QPushButton,QScrollArea,QSizePolicy,QSpinBox,QSplitter,QTabWidget,QTableWidget,QTableWidgetItem,QTextEdit,QVBoxLayout,QWidget)
 from .gaussian import GaussianParseError, detect_role, parse_gaussian
 from .project import Entry, Settings, docker_command, generate_project, validate
+from .calculation_compare import ComparisonDialog
 from .rate_plot import RatePlotDialog
 from .excel_export import export_rate_workbook
 from .mess_import_dialog import MessImportDialog
@@ -296,7 +297,13 @@ class MainWindow(QMainWindow):
         c=QWidget(); self.setCentralWidget(c); root=QVBoxLayout(c); root.setSizeConstraint(QLayout.SetNoConstraint); root.setContentsMargins(18,16,18,16); root.setSpacing(12)
         head=QHBoxLayout(); icon=QLabel(); ip=Path(__file__).resolve().parent.parent/"assets"/"arkane-runner-icon.png"
         if ip.exists(): icon.setPixmap(QPixmap(str(ip)).scaled(54,54,Qt.KeepAspectRatio,Qt.SmoothTransformation))
-        titles=QVBoxLayout(); title=QLabel("Kinetics Runner"); title.setObjectName("title"); sub=QLabel("Arkane, MESS, KiSThelP and ChemRate workspace"); sub.setObjectName("subtitle"); sub.setWordWrap(True); titles.addWidget(title); titles.addWidget(sub); head.addWidget(icon); head.addLayout(titles); head.addStretch(); root.addLayout(head)
+        titles=QVBoxLayout(); title=QLabel("Kinetics Runner"); title.setObjectName("title"); sub=QLabel("Arkane, MESS, KiSThelP and ChemRate workspace"); sub.setObjectName("subtitle"); sub.setWordWrap(True); titles.addWidget(title); titles.addWidget(sub); head.addWidget(icon); head.addLayout(titles); head.addStretch()
+        compare = QPushButton("Compare calculations…")
+        compare.setObjectName("result")
+        compare.setToolTip("Compare two Arkane outputs and overlay their rate graphs")
+        compare.clicked.connect(self.compare_calculations)
+        head.addWidget(compare)
+        root.addLayout(head)
         self.tabs=QTabWidget(); root.addWidget(self.tabs,1); arkane_page=QWidget(); page=QVBoxLayout(arkane_page); page.setContentsMargins(4,8,4,4); page.setSpacing(12); self.tabs.addTab(self._scroll_page(arkane_page),"Arkane")
         pc,p=card(); st=QLabel("STEP 1  ·  PROJECT & GAUSSIAN FILES"); st.setObjectName("step"); p.addWidget(st); row=QHBoxLayout()
         choose=QPushButton("Choose project…"); choose.clicked.connect(self.choose_project); scan=QPushButton("Scan folder"); scan.clicked.connect(self.scan_project); add=QPushButton("Add .log files…"); add.clicked.connect(self.add_dialog); self.folder_label=QLabel("No project selected — choose a folder or drop Gaussian logs below"); self.folder_label.setObjectName("subtitle")
@@ -797,6 +804,11 @@ class MainWindow(QMainWindow):
             fresh=bool(path and path.exists() and (not self.run_started or path.stat().st_mtime>=self.run_started-1))
             b.setEnabled(bool(self.project and (n=="." or fresh)))
     def log(self,m):self.console.append(m)
+    def compare_calculations(self):
+        output = self.project / "output.py" if self.project else None
+        self.comparison_window = ComparisonDialog(output, self)
+        self.comparison_window.showMaximized()
+
     def open_result(self,n):
         if not self.project:return
         if n==":rate":
