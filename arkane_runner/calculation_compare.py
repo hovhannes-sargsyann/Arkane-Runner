@@ -87,6 +87,7 @@ class ComparisonDialog(QDialog):
         self.resize(1250, 850)
         self.results = [None, None]
         self.texts, self.paths, self.graph_layouts = [], [], []
+        self.full_paths = []
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         selectors = QHBoxLayout()
@@ -106,6 +107,13 @@ class ComparisonDialog(QDialog):
             selector = QVBoxLayout()
             selector.addWidget(choose)
             selector.addWidget(label)
+            full_path = QLabel()
+            full_path.setWordWrap(True)
+            full_path.setTextFormat(Qt.PlainText)
+            full_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            full_path.setStyleSheet("font-size:13px;color:#b0b0b0")
+            selector.addWidget(full_path)
+            self.full_paths.append(full_path)
             selectors.addLayout(selector)
             column.addWidget(text, 1)
             outputs.addWidget(panel)
@@ -177,9 +185,10 @@ class ComparisonDialog(QDialog):
             QMessageBox.warning(self, 'Cannot open output', str(error))
             return
         self.texts[index].setPlainText(text)
-        name = f'Calculation {"A" if index == 0 else "B"} — {path.name}'
-        self.paths[index].setText(f'{chr(65 + index)} — {path.name}')
+        name = f'Calculation {"A" if index == 0 else "B"} — {path.parent.name}/{path.name}'
+        self.paths[index].setText(f'{chr(65 + index)} — {path.parent.name}/{path.name}')
         self.paths[index].setToolTip(str(path.resolve()))
+        self.full_paths[index].setText(str(path.resolve()))
         self.graph_layouts[index].itemAt(0).widget().setText(name)
         graph_layout = self.graph_layouts[index]
         while graph_layout.count() > 1:
@@ -213,8 +222,8 @@ class ComparisonDialog(QDialog):
                 for index, (path, points, unit) in enumerate(self.results):
                     if self.visibility[index].isChecked():
                         color = ('#6fffe9', '#ff88d1')[index]
-                        self.overlay.series.append((f'{chr(65 + index)} — {path.name}', [(p.temperature, getattr(p, attribute)) for p in points], color))
-        names = [f'{chr(65+i)} — {result[0].name}' if result else f'{chr(65+i)} — choose output above' for i, result in enumerate(self.results)]
+                        self.overlay.series.append((f'{chr(65 + index)} — {path.parent.name}/{path.name}', [(p.temperature, getattr(p, attribute)) for p in points], color))
+        names = [f'{chr(65+i)} — {result[0].parent.name}/{result[0].name}' if result else f'{chr(65+i)} — choose output above' for i, result in enumerate(self.results)]
         self.legend.setText(f'<span style="color:#6fffe9">● {escape(names[0])}</span> &nbsp;&nbsp;&nbsp; <span style="color:#ff88d1">● {escape(names[1])}</span>')
         self.overlay.update()
 
